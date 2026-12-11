@@ -115,7 +115,7 @@ jobs:
                       long len = BitConverter.ToInt64(tr, 8);
                       if (len <= 0 || len > total - 24) return false;
 
-                      tempFile = Path.Combine(Path.GetTempPath(), "dr_video_" + Guid.NewGuid() + "." + ext);
+                      tempFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dr_video_" + Guid.NewGuid() + "." + ext);
                       fs.Seek(total - 24 - len, SeekOrigin.Begin);
 
                       using (var o = File.Create(tempFile))
@@ -176,12 +176,10 @@ jobs:
           using System.Threading.Tasks;
           using System.Windows;
           using System.Windows.Controls;
-          using System.Windows.Effects;
           using System.Windows.Input;
           using System.Windows.Media;
           using System.Windows.Media.Animation;
           using System.Windows.Media.Effects;
-          using System.Windows.Shapes;
           using Microsoft.Win32;
 
           class Program
@@ -210,7 +208,6 @@ jobs:
                   ResizeMode = ResizeMode.CanMinimize;
                   WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-                  // Animated gradient background
                   var bg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
                   var s1 = new GradientStop(Color.FromRgb(15, 12, 41), 0);
                   var s2 = new GradientStop(Color.FromRgb(48, 43, 99), 0.55);
@@ -219,9 +216,9 @@ jobs:
                   bg.GradientStops.Add(s2);
                   bg.GradientStops.Add(s3);
                   Background = bg;
-                  s1.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(26, 35, 126), TimeSpan.FromSeconds(4)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
-                  s2.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(106, 27, 154), TimeSpan.FromSeconds(5)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
-                  s3.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(13, 71, 161), TimeSpan.FromSeconds(6)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s1.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(26, 35, 126), new Duration(TimeSpan.FromSeconds(4))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s2.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(106, 27, 154), new Duration(TimeSpan.FromSeconds(5))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s3.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(13, 71, 161), new Duration(TimeSpan.FromSeconds(6))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
 
                   var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Width = 480 };
                   var slide = new TranslateTransform(0, 40);
@@ -229,24 +226,22 @@ jobs:
                   root.Opacity = 0;
                   Content = root;
 
-                  // Pulsing icon
                   var iconScale = new ScaleTransform(1, 1);
                   var icon = new TextBlock
                   {
-                      Text = "🎬",
+                      Text = "\U0001F3AC",
                       FontSize = 70,
                       HorizontalAlignment = HorizontalAlignment.Center,
                       RenderTransformOrigin = new Point(0.5, 0.5),
                       RenderTransform = iconScale
                   };
-                  var pulse = new DoubleAnimation(1, 1.15, TimeSpan.FromSeconds(1)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+                  var pulse = new DoubleAnimation(1.0, 1.15, new Duration(TimeSpan.FromSeconds(1))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
                   iconScale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
                   iconScale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
                   root.Children.Add(icon);
 
-                  // Glowing title
                   var glow = new DropShadowEffect { Color = Color.FromRgb(179, 136, 255), BlurRadius = 10, ShadowDepth = 0, Opacity = 1 };
-                  glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(10, 32, TimeSpan.FromSeconds(1.5)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(10.0, 32.0, new Duration(TimeSpan.FromSeconds(1.5))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
                   root.Children.Add(new TextBlock
                   {
                       Text = "Video EXE Maker",
@@ -266,9 +261,8 @@ jobs:
                       Margin = new Thickness(0, 4, 0, 25)
                   });
 
-                  // Drop zone
                   var dz = new Grid { Height = 140, Cursor = Cursors.Hand, AllowDrop = true };
-                  var rect = new Rectangle
+                  var rect = new System.Windows.Shapes.Rectangle
                   {
                       RadiusX = 18,
                       RadiusY = 18,
@@ -303,12 +297,19 @@ jobs:
                   };
                   root.Children.Add(dz);
 
-                  // Create button
                   var btn = MakeButton("Create EXE", Create);
                   btn.Margin = new Thickness(0, 25, 0, 15);
                   root.Children.Add(btn);
 
-                  bar = new ProgressBar { Height = 10, Minimum = 0, Maximum = 100, Foreground = new SolidColorBrush(Color.FromRgb(124, 77, 255)), Background = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)), BorderThickness = new Thickness(0) };
+                  bar = new ProgressBar
+                  {
+                      Height = 10,
+                      Minimum = 0,
+                      Maximum = 100,
+                      Foreground = new SolidColorBrush(Color.FromRgb(124, 77, 255)),
+                      Background = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
+                      BorderThickness = new Thickness(0)
+                  };
                   root.Children.Add(bar);
 
                   status = new TextBlock
@@ -323,9 +324,8 @@ jobs:
                   };
                   root.Children.Add(status);
 
-                  // Footer: credits
                   var credit = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 15 };
-                  credit.Inlines.Add(new System.Windows.Documents.Run("Made with ♥ by ") { Foreground = Brushes.White });
+                  credit.Inlines.Add(new System.Windows.Documents.Run("Made with \u2665 by ") { Foreground = Brushes.White });
                   credit.Inlines.Add(new System.Windows.Documents.Run("Dr.ahmad") { Foreground = new SolidColorBrush(Color.FromRgb(255, 215, 64)), FontWeight = FontWeights.Bold });
                   root.Children.Add(credit);
 
@@ -348,11 +348,10 @@ jobs:
                   link.MouseLeave += (s, e) => link.Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218));
                   root.Children.Add(link);
 
-                  // Entrance animation
                   Loaded += (s, e) =>
                   {
-                      root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(900)));
-                      slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(40, 0, TimeSpan.FromMilliseconds(900)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                      root.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(900))));
+                      slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(40.0, 0.0, new Duration(TimeSpan.FromMilliseconds(900))) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
                   };
               }
 
@@ -364,7 +363,7 @@ jobs:
                       Child = new TextBlock { Text = text, Foreground = Brushes.White, FontSize = 20, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center },
                       CornerRadius = new CornerRadius(28),
                       Padding = new Thickness(40, 13, 40, 13),
-                      Background = new LinearGradientBrush(Color.FromRgb(124, 77, 255), Color.FromRgb(224, 64, 251), 0),
+                      Background = new LinearGradientBrush(Color.FromRgb(124, 77, 255), Color.FromRgb(224, 64, 251), 0.0),
                       Cursor = Cursors.Hand,
                       HorizontalAlignment = HorizontalAlignment.Center,
                       RenderTransformOrigin = new Point(0.5, 0.5),
@@ -373,7 +372,7 @@ jobs:
                   };
                   Action<double> to = v =>
                   {
-                      var a = new DoubleAnimation(v, TimeSpan.FromMilliseconds(150));
+                      var a = new DoubleAnimation(v, new Duration(TimeSpan.FromMilliseconds(150)));
                       scale.BeginAnimation(ScaleTransform.ScaleXProperty, a);
                       scale.BeginAnimation(ScaleTransform.ScaleYProperty, a);
                   };
@@ -392,13 +391,14 @@ jobs:
 
               void SetVideo(string path)
               {
-                  if (!Exts.Contains(Path.GetExtension(path).ToLowerInvariant()))
+                  string ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
+                  if (!Exts.Contains(ext))
                   {
                       status.Text = "Unsupported file. Use mp4, mkv, avi, mov, wmv or webm.";
                       return;
                   }
                   videoPath = path;
-                  dropText.Text = "✔ " + Path.GetFileName(path);
+                  dropText.Text = "\u2714 " + System.IO.Path.GetFileName(path);
                   status.Text = "Ready";
                   bar.Value = 0;
               }
@@ -414,9 +414,10 @@ jobs:
                   string src = videoPath;
                   try
                   {
-                      string dest = await Task.Run(() => Build(src, p => Dispatcher.Invoke(() => bar.Value = p)));
+                      Action<double> report = p => Dispatcher.Invoke(new Action(() => bar.Value = p));
+                      string dest = await Task.Run(() => Build(src, report));
                       bar.Value = 100;
-                      status.Text = "Done! Saved on Desktop: " + Path.GetFileName(dest);
+                      status.Text = "Done! Saved on Desktop: " + System.IO.Path.GetFileName(dest);
                   }
                   catch (Exception ex)
                   {
@@ -428,11 +429,14 @@ jobs:
               static string Build(string src, Action<double> progress)
               {
                   string desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-                  string baseName = Path.GetFileNameWithoutExtension(src);
-                  string dest = Path.Combine(desktop, baseName + ".exe");
+                  string baseName = System.IO.Path.GetFileNameWithoutExtension(src);
+                  string dest = System.IO.Path.Combine(desktop, baseName + ".exe");
                   int n = 1;
                   while (File.Exists(dest))
-                      dest = Path.Combine(desktop, baseName + " (" + (n++) + ").exe");
+                  {
+                      dest = System.IO.Path.Combine(desktop, baseName + " (" + n + ").exe");
+                      n++;
+                  }
 
                   long videoLen = new FileInfo(src).Length;
                   var asm = Assembly.GetExecutingAssembly();
@@ -455,7 +459,7 @@ jobs:
                           }
                       }
 
-                      string ext = Path.GetExtension(src).TrimStart('.').ToLowerInvariant();
+                      string ext = System.IO.Path.GetExtension(src).TrimStart('.').ToLowerInvariant();
                       var extBytes = new byte[8];
                       var eb = Encoding.ASCII.GetBytes(ext);
                       Array.Copy(eb, 0, extBytes, 0, Math.Min(8, eb.Length));
