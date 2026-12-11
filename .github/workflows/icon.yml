@@ -1,0 +1,598 @@
+name: Build Icon Changer
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Generate project
+        shell: bash
+        run: |
+          mkdir -p changer
+
+          cat > changer/IconChanger.csproj << 'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>WinExe</OutputType>
+              <TargetFramework>net8.0-windows</TargetFramework>
+              <UseWPF>true</UseWPF>
+              <AssemblyName>IconChanger</AssemblyName>
+              <PublishSingleFile>true</PublishSingleFile>
+              <SelfContained>true</SelfContained>
+              <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+              <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+              <Company>Dr.ahmad</Company>
+              <Product>Icon Changer</Product>
+              <Copyright>(c) Dr.ahmad - discord.gg/ll4</Copyright>
+            </PropertyGroup>
+          </Project>
+          EOF
+
+          cat > changer/Program.cs << 'EOF'
+          using System;
+          using System.Collections.Generic;
+          using System.ComponentModel;
+          using System.Diagnostics;
+          using System.IO;
+          using System.Linq;
+          using System.Runtime.InteropServices;
+          using System.Threading.Tasks;
+          using System.Windows;
+          using System.Windows.Controls;
+          using System.Windows.Input;
+          using System.Windows.Media;
+          using System.Windows.Media.Animation;
+          using System.Windows.Media.Effects;
+          using System.Windows.Media.Imaging;
+          using Microsoft.Win32;
+
+          class Program
+          {
+              [STAThread]
+              static void Main()
+              {
+                  new Application().Run(new Changer());
+              }
+          }
+
+          class Changer : Window
+          {
+              delegate bool EnumResNameProc(IntPtr hModule, IntPtr lpszType, IntPtr lpszName, IntPtr lParam);
+              delegate bool EnumResLangProc(IntPtr hModule, IntPtr lpszType, IntPtr lpszName, ushort wIDLanguage, IntPtr lParam);
+
+              [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+              static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern bool FreeLibrary(IntPtr hModule);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern bool EnumResourceNames(IntPtr hModule, IntPtr lpszType, EnumResNameProc lpEnumFunc, IntPtr lParam);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern bool EnumResourceLanguages(IntPtr hModule, IntPtr lpszType, IntPtr lpszName, EnumResLangProc lpEnumFunc, IntPtr lParam);
+              [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+              static extern IntPtr BeginUpdateResource(string pFileName, bool bDeleteExistingResources);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern bool UpdateResource(IntPtr hUpdate, IntPtr lpType, IntPtr lpName, ushort wLanguage, byte[] lpData, uint cb);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern bool EndUpdateResource(IntPtr hUpdate, bool fDiscard);
+
+              static readonly string[] ImgExts = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".ico" };
+
+              string exePath, imgPath;
+              bool busy;
+              TextBlock exeText, imgText, status;
+              TextBox nameBox;
+              ProgressBar bar;
+
+              public Changer()
+              {
+                  Title = "Icon Changer - Dr.ahmad";
+                  Width = 600;
+                  Height = 780;
+                  ResizeMode = ResizeMode.CanMinimize;
+                  WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+                  var bg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                  var s1 = new GradientStop(Color.FromRgb(15, 12, 41), 0);
+                  var s2 = new GradientStop(Color.FromRgb(48, 43, 99), 0.55);
+                  var s3 = new GradientStop(Color.FromRgb(36, 36, 62), 1);
+                  bg.GradientStops.Add(s1);
+                  bg.GradientStops.Add(s2);
+                  bg.GradientStops.Add(s3);
+                  Background = bg;
+                  s1.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(26, 35, 126), new Duration(TimeSpan.FromSeconds(4))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s2.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(106, 27, 154), new Duration(TimeSpan.FromSeconds(5))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s3.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(13, 71, 161), new Duration(TimeSpan.FromSeconds(6))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+
+                  var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Width = 480 };
+                  var slide = new TranslateTransform(0, 40);
+                  root.RenderTransform = slide;
+                  root.Opacity = 0;
+                  Content = root;
+
+                  var iconScale = new ScaleTransform(1, 1);
+                  var icon = new TextBlock
+                  {
+                      Text = "\U0001F3A8",
+                      FontSize = 60,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      RenderTransformOrigin = new Point(0.5, 0.5),
+                      RenderTransform = iconScale
+                  };
+                  var pulse = new DoubleAnimation(1.0, 1.15, new Duration(TimeSpan.FromSeconds(1))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+                  iconScale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
+                  iconScale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+                  root.Children.Add(icon);
+
+                  var glow = new DropShadowEffect { Color = Color.FromRgb(179, 136, 255), BlurRadius = 10, ShadowDepth = 0, Opacity = 1 };
+                  glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(10.0, 32.0, new Duration(TimeSpan.FromSeconds(1.5))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  root.Children.Add(new TextBlock
+                  {
+                      Text = "Icon Changer",
+                      FontSize = 36,
+                      FontWeight = FontWeights.Bold,
+                      Foreground = Brushes.White,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Margin = new Thickness(0, 5, 0, 0),
+                      Effect = glow
+                  });
+                  root.Children.Add(new TextBlock
+                  {
+                      Text = "Change the icon and name of any EXE",
+                      FontSize = 15,
+                      Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 230)),
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Margin = new Thickness(0, 4, 0, 20)
+                  });
+
+                  exeText = new TextBlock();
+                  exeText.Text = "1) Click or drop an EXE file";
+                  root.Children.Add(MakeZone(exeText, ChooseExe, SetExe));
+
+                  imgText = new TextBlock();
+                  imgText.Text = "2) Click or drop an image (png, jpg, ico...)";
+                  var imgZone = MakeZone(imgText, ChooseImg, SetImg);
+                  imgZone.Margin = new Thickness(0, 12, 0, 0);
+                  root.Children.Add(imgZone);
+
+                  root.Children.Add(new TextBlock
+                  {
+                      Text = "3) New name (optional)",
+                      Foreground = Brushes.White,
+                      FontSize = 14,
+                      Margin = new Thickness(0, 14, 0, 4)
+                  });
+                  nameBox = new TextBox
+                  {
+                      FontSize = 16,
+                      Padding = new Thickness(10, 8, 10, 8),
+                      Foreground = Brushes.White,
+                      CaretBrush = Brushes.White,
+                      Background = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
+                      BorderBrush = new SolidColorBrush(Color.FromRgb(179, 136, 255)),
+                      BorderThickness = new Thickness(2)
+                  };
+                  root.Children.Add(nameBox);
+
+                  var btn = MakeButton("Apply", Apply);
+                  btn.Margin = new Thickness(0, 22, 0, 14);
+                  root.Children.Add(btn);
+
+                  bar = new ProgressBar
+                  {
+                      Height = 10,
+                      Minimum = 0,
+                      Maximum = 100,
+                      Foreground = new SolidColorBrush(Color.FromRgb(124, 77, 255)),
+                      Background = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
+                      BorderThickness = new Thickness(0)
+                  };
+                  root.Children.Add(bar);
+
+                  status = new TextBlock
+                  {
+                      Text = "Ready",
+                      Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 230)),
+                      FontSize = 14,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      TextWrapping = TextWrapping.Wrap,
+                      TextAlignment = TextAlignment.Center,
+                      Margin = new Thickness(0, 10, 0, 18)
+                  };
+                  root.Children.Add(status);
+
+                  var credit = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 15 };
+                  credit.Inlines.Add(new System.Windows.Documents.Run("Made with \u2665 by ") { Foreground = Brushes.White });
+                  credit.Inlines.Add(new System.Windows.Documents.Run("Dr.ahmad") { Foreground = new SolidColorBrush(Color.FromRgb(255, 215, 64)), FontWeight = FontWeights.Bold });
+                  root.Children.Add(credit);
+
+                  var link = new TextBlock
+                  {
+                      Text = "discord.gg/ll4",
+                      FontSize = 15,
+                      FontWeight = FontWeights.SemiBold,
+                      Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218)),
+                      TextDecorations = TextDecorations.Underline,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Cursor = Cursors.Hand,
+                      Margin = new Thickness(0, 5, 0, 0)
+                  };
+                  link.MouseLeftButtonUp += (s, e) =>
+                  {
+                      try { Process.Start(new ProcessStartInfo("https://discord.gg/ll4") { UseShellExecute = true }); } catch { }
+                  };
+                  link.MouseEnter += (s, e) => link.Foreground = Brushes.White;
+                  link.MouseLeave += (s, e) => link.Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218));
+                  root.Children.Add(link);
+
+                  Loaded += (s, e) =>
+                  {
+                      root.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(900))));
+                      slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(40.0, 0.0, new Duration(TimeSpan.FromMilliseconds(900))) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                  };
+              }
+
+              Grid MakeZone(TextBlock label, Action click, Action<string> dropped)
+              {
+                  var dz = new Grid { Height = 90, Cursor = Cursors.Hand, AllowDrop = true };
+                  var rect = new System.Windows.Shapes.Rectangle
+                  {
+                      RadiusX = 16,
+                      RadiusY = 16,
+                      Stroke = new SolidColorBrush(Color.FromRgb(179, 136, 255)),
+                      StrokeThickness = 2,
+                      StrokeDashArray = new DoubleCollection { 5, 3 },
+                      Fill = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255))
+                  };
+                  dz.Children.Add(rect);
+                  label.FontSize = 16;
+                  label.Foreground = Brushes.White;
+                  label.HorizontalAlignment = HorizontalAlignment.Center;
+                  label.VerticalAlignment = VerticalAlignment.Center;
+                  label.TextAlignment = TextAlignment.Center;
+                  label.TextWrapping = TextWrapping.Wrap;
+                  label.Margin = new Thickness(15);
+                  dz.Children.Add(label);
+                  dz.MouseEnter += (s, e) => rect.Fill = new SolidColorBrush(Color.FromArgb(80, 179, 136, 255));
+                  dz.MouseLeave += (s, e) => rect.Fill = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
+                  dz.MouseLeftButtonUp += (s, e) => click();
+                  dz.Drop += (s, e) =>
+                  {
+                      if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                      {
+                          var files = (string[])e.Data.GetData(DataFormats.FileDrop);
+                          if (files.Length > 0) dropped(files[0]);
+                      }
+                  };
+                  return dz;
+              }
+
+              Border MakeButton(string text, Action onClick)
+              {
+                  var scale = new ScaleTransform(1, 1);
+                  var b = new Border
+                  {
+                      Child = new TextBlock { Text = text, Foreground = Brushes.White, FontSize = 20, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center },
+                      CornerRadius = new CornerRadius(28),
+                      Padding = new Thickness(50, 13, 50, 13),
+                      Background = new LinearGradientBrush(Color.FromRgb(124, 77, 255), Color.FromRgb(224, 64, 251), 0.0),
+                      Cursor = Cursors.Hand,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      RenderTransformOrigin = new Point(0.5, 0.5),
+                      RenderTransform = scale,
+                      Effect = new DropShadowEffect { Color = Color.FromRgb(224, 64, 251), BlurRadius = 20, ShadowDepth = 0, Opacity = 0.6 }
+                  };
+                  Action<double> to = v =>
+                  {
+                      var a = new DoubleAnimation(v, new Duration(TimeSpan.FromMilliseconds(150)));
+                      scale.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+                      scale.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+                  };
+                  b.MouseEnter += (s, e) => to(1.07);
+                  b.MouseLeave += (s, e) => to(1.0);
+                  b.MouseLeftButtonDown += (s, e) => to(0.95);
+                  b.MouseLeftButtonUp += (s, e) => { to(1.07); onClick(); };
+                  return b;
+              }
+
+              void ChooseExe()
+              {
+                  var d = new OpenFileDialog { Filter = "Programs|*.exe" };
+                  if (d.ShowDialog() == true) SetExe(d.FileName);
+              }
+
+              void ChooseImg()
+              {
+                  var d = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico" };
+                  if (d.ShowDialog() == true) SetImg(d.FileName);
+              }
+
+              void SetExe(string path)
+              {
+                  if (System.IO.Path.GetExtension(path).ToLowerInvariant() != ".exe")
+                  {
+                      status.Text = "Please choose an .exe file.";
+                      return;
+                  }
+                  exePath = path;
+                  exeText.Text = "\u2714 " + System.IO.Path.GetFileName(path);
+                  if (string.IsNullOrWhiteSpace(nameBox.Text))
+                      nameBox.Text = System.IO.Path.GetFileNameWithoutExtension(path);
+                  status.Text = "Ready";
+                  bar.Value = 0;
+              }
+
+              void SetImg(string path)
+              {
+                  string ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
+                  if (!ImgExts.Contains(ext))
+                  {
+                      status.Text = "Unsupported image. Use png, jpg, bmp, gif or ico.";
+                      return;
+                  }
+                  imgPath = path;
+                  imgText.Text = "\u2714 " + System.IO.Path.GetFileName(path);
+                  status.Text = "Ready";
+                  bar.Value = 0;
+              }
+
+              async void Apply()
+              {
+                  if (busy) return;
+                  if (exePath == null) { status.Text = "Choose an EXE first."; return; }
+                  if (imgPath == null) { status.Text = "Choose an image first."; return; }
+
+                  busy = true;
+                  bar.Value = 0;
+                  status.Text = "Working...";
+                  string src = exePath;
+                  string newName = CleanName(nameBox.Text, System.IO.Path.GetFileNameWithoutExtension(src));
+                  try
+                  {
+                      List<byte[]> pngs = BuildPngs(imgPath);
+                      Action<double> report = p => Dispatcher.Invoke(new Action(() => bar.Value = p));
+                      string dest = await Task.Run(() => Build(src, pngs, newName, report));
+                      bar.Value = 100;
+                      status.Text = "Done! Saved on Desktop: " + System.IO.Path.GetFileName(dest);
+                  }
+                  catch (Exception ex)
+                  {
+                      status.Text = "Error: " + ex.Message;
+                  }
+                  busy = false;
+              }
+
+              static string CleanName(string input, string fallback)
+              {
+                  string n = (input ?? "").Trim();
+                  if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) n = n.Substring(0, n.Length - 4);
+                  foreach (char c in System.IO.Path.GetInvalidFileNameChars()) n = n.Replace(c.ToString(), "");
+                  n = n.Trim();
+                  return n.Length == 0 ? fallback : n;
+              }
+
+              static List<byte[]> BuildPngs(string path)
+              {
+                  var bmp = new BitmapImage();
+                  bmp.BeginInit();
+                  bmp.CacheOption = BitmapCacheOption.OnLoad;
+                  bmp.UriSource = new Uri(path);
+                  bmp.EndInit();
+
+                  int[] sizes = { 256, 64, 48, 32, 16 };
+                  var list = new List<byte[]>();
+                  foreach (int size in sizes)
+                  {
+                      double scale = Math.Min((double)size / bmp.PixelWidth, (double)size / bmp.PixelHeight);
+                      double w = bmp.PixelWidth * scale;
+                      double h = bmp.PixelHeight * scale;
+
+                      var dv = new DrawingVisual();
+                      RenderOptions.SetBitmapScalingMode(dv, BitmapScalingMode.HighQuality);
+                      using (DrawingContext dc = dv.RenderOpen())
+                      {
+                          dc.DrawImage(bmp, new Rect((size - w) / 2.0, (size - h) / 2.0, w, h));
+                      }
+                      var rtb = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+                      rtb.Render(dv);
+
+                      var enc = new PngBitmapEncoder();
+                      enc.Frames.Add(BitmapFrame.Create(rtb));
+                      using (var ms = new MemoryStream())
+                      {
+                          enc.Save(ms);
+                          list.Add(ms.ToArray());
+                      }
+                  }
+                  return list;
+              }
+
+              static byte[] BuildGroup(List<byte[]> pngs, int firstId)
+              {
+                  int[] sizes = { 256, 64, 48, 32, 16 };
+                  using (var ms = new MemoryStream())
+                  using (var w = new BinaryWriter(ms))
+                  {
+                      w.Write((ushort)0);
+                      w.Write((ushort)1);
+                      w.Write((ushort)pngs.Count);
+                      for (int i = 0; i < pngs.Count; i++)
+                      {
+                          byte dim = sizes[i] >= 256 ? (byte)0 : (byte)sizes[i];
+                          w.Write(dim);
+                          w.Write(dim);
+                          w.Write((byte)0);
+                          w.Write((byte)0);
+                          w.Write((ushort)1);
+                          w.Write((ushort)32);
+                          w.Write((uint)pngs[i].Length);
+                          w.Write((ushort)(firstId + i));
+                      }
+                      w.Flush();
+                      return ms.ToArray();
+                  }
+              }
+
+              static long PeEnd(string path)
+              {
+                  using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                  using (var br = new BinaryReader(fs))
+                  {
+                      if (fs.Length < 64) return -1;
+                      fs.Seek(0x3C, SeekOrigin.Begin);
+                      int pe = br.ReadInt32();
+                      if (pe <= 0 || pe > fs.Length - 24) return -1;
+                      fs.Seek(pe, SeekOrigin.Begin);
+                      if (br.ReadUInt32() != 0x00004550u) return -1;
+                      fs.Seek(pe + 6, SeekOrigin.Begin);
+                      int count = br.ReadUInt16();
+                      fs.Seek(pe + 20, SeekOrigin.Begin);
+                      int opt = br.ReadUInt16();
+                      long table = (long)pe + 24 + opt;
+                      long end = 0;
+                      for (int i = 0; i < count; i++)
+                      {
+                          fs.Seek(table + 40L * i + 16, SeekOrigin.Begin);
+                          uint size = br.ReadUInt32();
+                          uint ptr = br.ReadUInt32();
+                          long e = (long)ptr + size;
+                          if (e > end) end = e;
+                      }
+                      return end;
+                  }
+              }
+
+              static bool FindGroup(string file, out IntPtr groupName, out ushort groupLang)
+              {
+                  IntPtr foundName = IntPtr.Zero;
+                  ushort foundLang = 0;
+                  bool found = false;
+
+                  IntPtr h = LoadLibraryEx(file, IntPtr.Zero, 0x2);
+                  if (h == IntPtr.Zero)
+                  {
+                      groupName = IntPtr.Zero;
+                      groupLang = 0;
+                      return false;
+                  }
+
+                  EnumResNameProc cb = (m, t, n, l) =>
+                  {
+                      if (found) return false;
+                      if (((long)n >> 16) == 0)
+                          foundName = n;
+                      else
+                          foundName = Marshal.StringToHGlobalUni(Marshal.PtrToStringUni(n));
+                      EnumResLangProc lcb = (m2, t2, n2, lg, l2) => { foundLang = lg; return false; };
+                      EnumResourceLanguages(m, t, n, lcb, IntPtr.Zero);
+                      found = true;
+                      return false;
+                  };
+                  EnumResourceNames(h, (IntPtr)14, cb, IntPtr.Zero);
+                  FreeLibrary(h);
+
+                  groupName = foundName;
+                  groupLang = foundLang;
+                  return found;
+              }
+
+              static void CopyRange(string src, string dest, long start, long length, FileMode mode, Action<double> progress, double p0, double p1)
+              {
+                  using (var i = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                  using (var o = new FileStream(dest, mode, FileAccess.Write))
+                  {
+                      i.Seek(start, SeekOrigin.Begin);
+                      var buf = new byte[1 << 20];
+                      long left = length;
+                      while (left > 0)
+                      {
+                          int r = i.Read(buf, 0, (int)Math.Min(buf.Length, left));
+                          if (r <= 0) break;
+                          o.Write(buf, 0, r);
+                          left -= r;
+                          if (length > 0) progress(p0 + (p1 - p0) * (length - left) / length);
+                      }
+                  }
+              }
+
+              static string Build(string src, List<byte[]> pngs, string newName, Action<double> progress)
+              {
+                  string desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+                  string dest = System.IO.Path.Combine(desktop, newName + ".exe");
+                  int n = 1;
+                  while (File.Exists(dest))
+                  {
+                      dest = System.IO.Path.Combine(desktop, newName + " (" + n + ").exe");
+                      n++;
+                  }
+
+                  long srcLen = new FileInfo(src).Length;
+                  long peEnd = PeEnd(src);
+                  if (peEnd <= 0 || peEnd > srcLen) throw new Exception("This is not a valid Windows EXE file.");
+
+                  CopyRange(src, dest, 0, peEnd, FileMode.Create, progress, 0, 30);
+
+                  try
+                  {
+                      IntPtr groupName;
+                      ushort lang;
+                      if (!FindGroup(dest, out groupName, out lang))
+                      {
+                          groupName = (IntPtr)1;
+                          lang = 0;
+                      }
+                      progress(40);
+
+                      const int firstId = 5001;
+                      byte[] group = BuildGroup(pngs, firstId);
+
+                      IntPtr h = BeginUpdateResource(dest, false);
+                      if (h == IntPtr.Zero)
+                          throw new Exception(new Win32Exception(Marshal.GetLastWin32Error()).Message);
+
+                      bool ok = true;
+                      for (int i = 0; i < pngs.Count && ok; i++)
+                          ok = UpdateResource(h, (IntPtr)3, (IntPtr)(firstId + i), lang, pngs[i], (uint)pngs[i].Length);
+                      if (ok)
+                          ok = UpdateResource(h, (IntPtr)14, groupName, lang, group, (uint)group.Length);
+
+                      if (!ok)
+                      {
+                          int err = Marshal.GetLastWin32Error();
+                          EndUpdateResource(h, true);
+                          throw new Exception(new Win32Exception(err).Message);
+                      }
+                      if (!EndUpdateResource(h, false))
+                          throw new Exception(new Win32Exception(Marshal.GetLastWin32Error()).Message);
+                      progress(60);
+
+                      if (srcLen > peEnd)
+                          CopyRange(src, dest, peEnd, srcLen - peEnd, FileMode.Append, progress, 60, 100);
+                  }
+                  catch
+                  {
+                      try { File.Delete(dest); } catch { }
+                      throw;
+                  }
+                  return dest;
+              }
+          }
+          EOF
+
+      - name: Publish
+        run: dotnet publish changer/IconChanger.csproj -c Release -r win-x64 -o out_changer
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: iconchanger-${{ github.run_number }}
+          files: out_changer/IconChanger.exe
