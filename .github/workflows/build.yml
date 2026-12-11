@@ -1,7 +1,5 @@
-name: Build Video EXE
+name: Build Video EXE Maker
 on:
-  push:
-    paths: ["input/**"]
   workflow_dispatch:
 
 permissions:
@@ -17,43 +15,33 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Generate app project
+      - name: Generate player project
         shell: bash
         run: |
-          echo "Files in input/:"
-          ls -la input || true
+          mkdir -p player
 
-          f=$(find input -maxdepth 1 -type f \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.avi" -o -iname "*.mov" -o -iname "*.wmv" -o -iname "*.webm" \) | head -n 1)
-          if [ -z "$f" ]; then echo "No video found in input/"; exit 1; fi
-          echo "Using video: $f"
-
-          mkdir -p app
-          cp "$f" app/video.bin
-          ext="${f##*.}"
-          echo "$ext" > app/ext.txt
-
-          cat > app/VideoPlayer.csproj << 'EOF'
+          cat > player/VideoPlayer.csproj << 'EOF'
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup>
               <OutputType>WinExe</OutputType>
               <TargetFramework>net8.0-windows</TargetFramework>
               <UseWPF>true</UseWPF>
+              <AssemblyName>VideoPlayer</AssemblyName>
               <PublishSingleFile>true</PublishSingleFile>
               <SelfContained>true</SelfContained>
               <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
               <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+              <Company>Dr.ahmad</Company>
+              <Product>Video EXE</Product>
+              <Copyright>(c) Dr.ahmad - discord.gg/ll4</Copyright>
             </PropertyGroup>
-            <ItemGroup>
-              <EmbeddedResource Include="video.bin" LogicalName="video" />
-              <EmbeddedResource Include="ext.txt" LogicalName="ext" />
-            </ItemGroup>
           </Project>
           EOF
 
-          cat > app/Program.cs << 'EOF'
+          cat > player/Program.cs << 'EOF'
           using System;
           using System.IO;
-          using System.Reflection;
+          using System.Text;
           using System.Windows;
           using System.Windows.Controls;
           using System.Windows.Input;
@@ -71,6 +59,7 @@ jobs:
           class Player : Window
           {
               string tempFile;
+              bool hasVideo;
 
               public Player()
               {
@@ -80,15 +69,20 @@ jobs:
                   Background = Brushes.Black;
                   Cursor = Cursors.None;
 
-                  var asm = Assembly.GetExecutingAssembly();
-                  string ext;
-                  using (var r = new StreamReader(asm.GetManifestResourceStream("ext")))
-                      ext = r.ReadToEnd().Trim();
+                  KeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
 
-                  tempFile = Path.Combine(Path.GetTempPath(), "embedded_video_" + Guid.NewGuid() + "." + ext);
-                  using (var s = asm.GetManifestResourceStream("video"))
-                  using (var f = File.Create(tempFile))
-                      s.CopyTo(f);
+                  try { hasVideo = Extract(); } catch { hasVideo = false; }
+
+                  if (!hasVideo)
+                  {
+                      Loaded += (s, e) =>
+                      {
+                          Topmost = false;
+                          MessageBox.Show("No video is attached to this file.", "Video EXE");
+                          Close();
+                      };
+                      return;
+                  }
 
                   var media = new MediaElement
                   {
@@ -100,18 +94,385 @@ jobs:
                   media.MediaEnded += (s, e) => { media.Position = TimeSpan.Zero; media.Play(); };
                   Content = media;
                   Loaded += (s, e) => media.Play();
-
-                  KeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
                   Closed += (s, e) => { try { File.Delete(tempFile); } catch { } };
+              }
+
+              bool Extract()
+              {
+                  string path = Environment.ProcessPath;
+                  using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                  {
+                      long total = fs.Length;
+                      if (total < 24) return false;
+
+                      var tr = new byte[24];
+                      fs.Seek(total - 24, SeekOrigin.Begin);
+                      fs.Read(tr, 0, 24);
+
+                      if (Encoding.ASCII.GetString(tr, 16, 8) != "VIDEXE01") return false;
+
+                      string ext = Encoding.ASCII.GetString(tr, 0, 8).Trim('\0');
+                      long len = BitConverter.ToInt64(tr, 8);
+                      if (len <= 0 || len > total - 24) return false;
+
+                      tempFile = Path.Combine(Path.GetTempPath(), "dr_video_" + Guid.NewGuid() + "." + ext);
+                      fs.Seek(total - 24 - len, SeekOrigin.Begin);
+
+                      using (var o = File.Create(tempFile))
+                      {
+                          var buf = new byte[1 << 20];
+                          long left = len;
+                          while (left > 0)
+                          {
+                              int r = fs.Read(buf, 0, (int)Math.Min(buf.Length, left));
+                              if (r <= 0) break;
+                              o.Write(buf, 0, r);
+                              left -= r;
+                          }
+                      }
+                  }
+                  return true;
               }
           }
           EOF
 
-      - name: Publish
-        run: dotnet publish app/VideoPlayer.csproj -c Release -r win-x64 -o out
+      - name: Publish player
+        run: dotnet publish player/VideoPlayer.csproj -c Release -r win-x64 -o out_player
+
+      - name: Generate maker project
+        shell: bash
+        run: |
+          mkdir -p maker
+          cp out_player/VideoPlayer.exe maker/player.bin
+
+          cat > maker/VideoExeMaker.csproj << 'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>WinExe</OutputType>
+              <TargetFramework>net8.0-windows</TargetFramework>
+              <UseWPF>true</UseWPF>
+              <AssemblyName>VideoExeMaker</AssemblyName>
+              <PublishSingleFile>true</PublishSingleFile>
+              <SelfContained>true</SelfContained>
+              <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+              <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+              <Company>Dr.ahmad</Company>
+              <Product>Video EXE Maker</Product>
+              <Copyright>(c) Dr.ahmad - discord.gg/ll4</Copyright>
+            </PropertyGroup>
+            <ItemGroup>
+              <EmbeddedResource Include="player.bin" LogicalName="player" />
+            </ItemGroup>
+          </Project>
+          EOF
+
+          cat > maker/Program.cs << 'EOF'
+          using System;
+          using System.Diagnostics;
+          using System.IO;
+          using System.Linq;
+          using System.Reflection;
+          using System.Text;
+          using System.Threading.Tasks;
+          using System.Windows;
+          using System.Windows.Controls;
+          using System.Windows.Effects;
+          using System.Windows.Input;
+          using System.Windows.Media;
+          using System.Windows.Media.Animation;
+          using System.Windows.Media.Effects;
+          using System.Windows.Shapes;
+          using Microsoft.Win32;
+
+          class Program
+          {
+              [STAThread]
+              static void Main()
+              {
+                  new Application().Run(new Maker());
+              }
+          }
+
+          class Maker : Window
+          {
+              static readonly string[] Exts = { ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm" };
+
+              string videoPath;
+              bool busy;
+              TextBlock dropText, status;
+              ProgressBar bar;
+
+              public Maker()
+              {
+                  Title = "Video EXE Maker - Dr.ahmad";
+                  Width = 600;
+                  Height = 680;
+                  ResizeMode = ResizeMode.CanMinimize;
+                  WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+                  // Animated gradient background
+                  var bg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                  var s1 = new GradientStop(Color.FromRgb(15, 12, 41), 0);
+                  var s2 = new GradientStop(Color.FromRgb(48, 43, 99), 0.55);
+                  var s3 = new GradientStop(Color.FromRgb(36, 36, 62), 1);
+                  bg.GradientStops.Add(s1);
+                  bg.GradientStops.Add(s2);
+                  bg.GradientStops.Add(s3);
+                  Background = bg;
+                  s1.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(26, 35, 126), TimeSpan.FromSeconds(4)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s2.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(106, 27, 154), TimeSpan.FromSeconds(5)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s3.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(13, 71, 161), TimeSpan.FromSeconds(6)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+
+                  var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Width = 480 };
+                  var slide = new TranslateTransform(0, 40);
+                  root.RenderTransform = slide;
+                  root.Opacity = 0;
+                  Content = root;
+
+                  // Pulsing icon
+                  var iconScale = new ScaleTransform(1, 1);
+                  var icon = new TextBlock
+                  {
+                      Text = "🎬",
+                      FontSize = 70,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      RenderTransformOrigin = new Point(0.5, 0.5),
+                      RenderTransform = iconScale
+                  };
+                  var pulse = new DoubleAnimation(1, 1.15, TimeSpan.FromSeconds(1)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+                  iconScale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
+                  iconScale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+                  root.Children.Add(icon);
+
+                  // Glowing title
+                  var glow = new DropShadowEffect { Color = Color.FromRgb(179, 136, 255), BlurRadius = 10, ShadowDepth = 0, Opacity = 1 };
+                  glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(10, 32, TimeSpan.FromSeconds(1.5)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  root.Children.Add(new TextBlock
+                  {
+                      Text = "Video EXE Maker",
+                      FontSize = 36,
+                      FontWeight = FontWeights.Bold,
+                      Foreground = Brushes.White,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Margin = new Thickness(0, 5, 0, 0),
+                      Effect = glow
+                  });
+                  root.Children.Add(new TextBlock
+                  {
+                      Text = "Turn any video into a fullscreen EXE",
+                      FontSize = 15,
+                      Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 230)),
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Margin = new Thickness(0, 4, 0, 25)
+                  });
+
+                  // Drop zone
+                  var dz = new Grid { Height = 140, Cursor = Cursors.Hand, AllowDrop = true };
+                  var rect = new Rectangle
+                  {
+                      RadiusX = 18,
+                      RadiusY = 18,
+                      Stroke = new SolidColorBrush(Color.FromRgb(179, 136, 255)),
+                      StrokeThickness = 2,
+                      StrokeDashArray = new DoubleCollection { 5, 3 },
+                      Fill = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255))
+                  };
+                  dz.Children.Add(rect);
+                  dropText = new TextBlock
+                  {
+                      Text = "Click here or drop a video",
+                      FontSize = 17,
+                      Foreground = Brushes.White,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      VerticalAlignment = VerticalAlignment.Center,
+                      TextAlignment = TextAlignment.Center,
+                      TextWrapping = TextWrapping.Wrap,
+                      Margin = new Thickness(15)
+                  };
+                  dz.Children.Add(dropText);
+                  dz.MouseEnter += (s, e) => rect.Fill = new SolidColorBrush(Color.FromArgb(80, 179, 136, 255));
+                  dz.MouseLeave += (s, e) => rect.Fill = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
+                  dz.MouseLeftButtonUp += (s, e) => Choose();
+                  dz.Drop += (s, e) =>
+                  {
+                      if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                      {
+                          var files = (string[])e.Data.GetData(DataFormats.FileDrop);
+                          if (files.Length > 0) SetVideo(files[0]);
+                      }
+                  };
+                  root.Children.Add(dz);
+
+                  // Create button
+                  var btn = MakeButton("Create EXE", Create);
+                  btn.Margin = new Thickness(0, 25, 0, 15);
+                  root.Children.Add(btn);
+
+                  bar = new ProgressBar { Height = 10, Minimum = 0, Maximum = 100, Foreground = new SolidColorBrush(Color.FromRgb(124, 77, 255)), Background = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)), BorderThickness = new Thickness(0) };
+                  root.Children.Add(bar);
+
+                  status = new TextBlock
+                  {
+                      Text = "Ready",
+                      Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 230)),
+                      FontSize = 14,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      TextWrapping = TextWrapping.Wrap,
+                      TextAlignment = TextAlignment.Center,
+                      Margin = new Thickness(0, 10, 0, 25)
+                  };
+                  root.Children.Add(status);
+
+                  // Footer: credits
+                  var credit = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 15 };
+                  credit.Inlines.Add(new System.Windows.Documents.Run("Made with ♥ by ") { Foreground = Brushes.White });
+                  credit.Inlines.Add(new System.Windows.Documents.Run("Dr.ahmad") { Foreground = new SolidColorBrush(Color.FromRgb(255, 215, 64)), FontWeight = FontWeights.Bold });
+                  root.Children.Add(credit);
+
+                  var link = new TextBlock
+                  {
+                      Text = "discord.gg/ll4",
+                      FontSize = 15,
+                      FontWeight = FontWeights.SemiBold,
+                      Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218)),
+                      TextDecorations = TextDecorations.Underline,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Cursor = Cursors.Hand,
+                      Margin = new Thickness(0, 5, 0, 0)
+                  };
+                  link.MouseLeftButtonUp += (s, e) =>
+                  {
+                      try { Process.Start(new ProcessStartInfo("https://discord.gg/ll4") { UseShellExecute = true }); } catch { }
+                  };
+                  link.MouseEnter += (s, e) => link.Foreground = Brushes.White;
+                  link.MouseLeave += (s, e) => link.Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218));
+                  root.Children.Add(link);
+
+                  // Entrance animation
+                  Loaded += (s, e) =>
+                  {
+                      root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(900)));
+                      slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(40, 0, TimeSpan.FromMilliseconds(900)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                  };
+              }
+
+              Border MakeButton(string text, Action onClick)
+              {
+                  var scale = new ScaleTransform(1, 1);
+                  var b = new Border
+                  {
+                      Child = new TextBlock { Text = text, Foreground = Brushes.White, FontSize = 20, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center },
+                      CornerRadius = new CornerRadius(28),
+                      Padding = new Thickness(40, 13, 40, 13),
+                      Background = new LinearGradientBrush(Color.FromRgb(124, 77, 255), Color.FromRgb(224, 64, 251), 0),
+                      Cursor = Cursors.Hand,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      RenderTransformOrigin = new Point(0.5, 0.5),
+                      RenderTransform = scale,
+                      Effect = new DropShadowEffect { Color = Color.FromRgb(224, 64, 251), BlurRadius = 20, ShadowDepth = 0, Opacity = 0.6 }
+                  };
+                  Action<double> to = v =>
+                  {
+                      var a = new DoubleAnimation(v, TimeSpan.FromMilliseconds(150));
+                      scale.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+                      scale.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+                  };
+                  b.MouseEnter += (s, e) => to(1.07);
+                  b.MouseLeave += (s, e) => to(1.0);
+                  b.MouseLeftButtonDown += (s, e) => to(0.95);
+                  b.MouseLeftButtonUp += (s, e) => { to(1.07); onClick(); };
+                  return b;
+              }
+
+              void Choose()
+              {
+                  var d = new OpenFileDialog { Filter = "Video files|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.webm|All files|*.*" };
+                  if (d.ShowDialog() == true) SetVideo(d.FileName);
+              }
+
+              void SetVideo(string path)
+              {
+                  if (!Exts.Contains(Path.GetExtension(path).ToLowerInvariant()))
+                  {
+                      status.Text = "Unsupported file. Use mp4, mkv, avi, mov, wmv or webm.";
+                      return;
+                  }
+                  videoPath = path;
+                  dropText.Text = "✔ " + Path.GetFileName(path);
+                  status.Text = "Ready";
+                  bar.Value = 0;
+              }
+
+              async void Create()
+              {
+                  if (busy) return;
+                  if (videoPath == null) { status.Text = "Choose a video first."; return; }
+
+                  busy = true;
+                  bar.Value = 0;
+                  status.Text = "Creating...";
+                  string src = videoPath;
+                  try
+                  {
+                      string dest = await Task.Run(() => Build(src, p => Dispatcher.Invoke(() => bar.Value = p)));
+                      bar.Value = 100;
+                      status.Text = "Done! Saved on Desktop: " + Path.GetFileName(dest);
+                  }
+                  catch (Exception ex)
+                  {
+                      status.Text = "Error: " + ex.Message;
+                  }
+                  busy = false;
+              }
+
+              static string Build(string src, Action<double> progress)
+              {
+                  string desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+                  string baseName = Path.GetFileNameWithoutExtension(src);
+                  string dest = Path.Combine(desktop, baseName + ".exe");
+                  int n = 1;
+                  while (File.Exists(dest))
+                      dest = Path.Combine(desktop, baseName + " (" + (n++) + ").exe");
+
+                  long videoLen = new FileInfo(src).Length;
+                  var asm = Assembly.GetExecutingAssembly();
+
+                  using (var o = File.Create(dest))
+                  {
+                      using (var stub = asm.GetManifestResourceStream("player"))
+                          stub.CopyTo(o);
+
+                      using (var v = File.OpenRead(src))
+                      {
+                          var buf = new byte[1 << 20];
+                          long done = 0;
+                          int r;
+                          while ((r = v.Read(buf, 0, buf.Length)) > 0)
+                          {
+                              o.Write(buf, 0, r);
+                              done += r;
+                              progress(done * 100.0 / videoLen);
+                          }
+                      }
+
+                      string ext = Path.GetExtension(src).TrimStart('.').ToLowerInvariant();
+                      var extBytes = new byte[8];
+                      var eb = Encoding.ASCII.GetBytes(ext);
+                      Array.Copy(eb, 0, extBytes, 0, Math.Min(8, eb.Length));
+                      o.Write(extBytes, 0, 8);
+                      o.Write(BitConverter.GetBytes(videoLen), 0, 8);
+                      o.Write(Encoding.ASCII.GetBytes("VIDEXE01"), 0, 8);
+                  }
+                  return dest;
+              }
+          }
+          EOF
+
+      - name: Publish maker
+        run: dotnet publish maker/VideoExeMaker.csproj -c Release -r win-x64 -o out_maker
 
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          files: out/VideoPlayer.exe
+          tag_name: maker-${{ github.run_number }}
+          files: out_maker/VideoExeMaker.exe
