@@ -56,8 +56,7 @@ jobs:
                   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                   Title="System Update" Height="600" Width="900"
                   WindowStyle="None" ResizeMode="NoResize"
-                  WindowState="Maximized" Topmost="True"
-                  Background="#0A0E27">
+                  WindowState="Maximized" Topmost="True">
             <Window.Resources>
               <Storyboard x:Key="BgAnim" RepeatBehavior="Forever" AutoReverse="True">
                 <ColorAnimation Storyboard.TargetName="BgBrush"
@@ -175,7 +174,6 @@ jobs:
                       _timer.Interval = TimeSpan.FromMilliseconds(180);
                       _timer.Tick += Timer_Tick;
                       _timer.Start();
-                      // show stop button after 8 seconds so user can bail
                       var bail = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
                       bail.Tick += (s, ev) => { bail.Stop(); StopBtn.Visibility = Visibility.Visible; };
                       bail.Start();
@@ -197,7 +195,6 @@ jobs:
                       {
                           DetailText.Text = "> " + _fakeFiles[_rnd.Next(_fakeFiles.Length)] + " [ENCRYPTED]";
                       }
-                      // shake window slightly
                       if (_rnd.Next(3) == 0)
                       {
                           Left += _rnd.Next(-4, 5);
