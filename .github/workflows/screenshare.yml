@@ -1,0 +1,1149 @@
+name: Build Screen Share
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Generate receiver project
+        shell: bash
+        run: |
+          mkdir -p receiver
+
+          cat > receiver/ScreenShareReceiver.csproj << 'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>WinExe</OutputType>
+              <TargetFramework>net8.0-windows</TargetFramework>
+              <UseWPF>true</UseWPF>
+              <AssemblyName>ScreenShareReceiver</AssemblyName>
+              <PublishSingleFile>true</PublishSingleFile>
+              <SelfContained>true</SelfContained>
+              <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+              <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+              <Company>Dr.ahmad</Company>
+              <Product>Screen Share Receiver</Product>
+              <Copyright>(c) Dr.ahmad - discord.gg/ll4</Copyright>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="QRCoder" Version="1.4.3" />
+            </ItemGroup>
+          </Project>
+          EOF
+
+          cat > receiver/Program.cs << 'EOF'
+          using System;
+          using System.Buffers.Binary;
+          using System.Diagnostics;
+          using System.IO;
+          using System.Linq;
+          using System.Net;
+          using System.Net.NetworkInformation;
+          using System.Net.Sockets;
+          using System.Text;
+          using System.Threading;
+          using System.Threading.Tasks;
+          using System.Windows;
+          using System.Windows.Controls;
+          using System.Windows.Input;
+          using System.Windows.Media;
+          using System.Windows.Media.Animation;
+          using System.Windows.Media.Effects;
+          using System.Windows.Media.Imaging;
+
+          class Program
+          {
+              [STAThread]
+              static void Main()
+              {
+                  new Application().Run(new Receiver());
+              }
+          }
+
+          class Receiver : Window
+          {
+              TcpListener listener;
+              string token;
+              int pending;
+              bool full;
+              Image view;
+              Viewbox waitHost;
+              Grid viewHost;
+              TextBlock status;
+
+              public Receiver()
+              {
+                  Title = "Screen Share Receiver - Dr.ahmad";
+                  Width = 900;
+                  Height = 780;
+                  MinWidth = 560;
+                  MinHeight = 640;
+                  WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+                  var bg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                  var s1 = new GradientStop(Color.FromRgb(15, 12, 41), 0);
+                  var s2 = new GradientStop(Color.FromRgb(48, 43, 99), 0.55);
+                  var s3 = new GradientStop(Color.FromRgb(36, 36, 62), 1);
+                  bg.GradientStops.Add(s1);
+                  bg.GradientStops.Add(s2);
+                  bg.GradientStops.Add(s3);
+                  Background = bg;
+                  s1.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(26, 35, 126), new Duration(TimeSpan.FromSeconds(4))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s2.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(106, 27, 154), new Duration(TimeSpan.FromSeconds(5))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s3.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(13, 71, 161), new Duration(TimeSpan.FromSeconds(6))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+
+                  var host = new Grid();
+                  Content = host;
+
+                  // ---------- waiting panel ----------
+                  var panel = new StackPanel { Width = 480, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                  var slide = new TranslateTransform(0, 40);
+                  panel.RenderTransform = slide;
+                  panel.Opacity = 0;
+
+                  var iconScale = new ScaleTransform(1, 1);
+                  var icon = new TextBlock
+                  {
+                      Text = "\U0001F4F1",
+                      FontSize = 56,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      RenderTransformOrigin = new Point(0.5, 0.5),
+                      RenderTransform = iconScale
+                  };
+                  var pulse = new DoubleAnimation(1.0, 1.15, new Duration(TimeSpan.FromSeconds(1))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+                  iconScale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
+                  iconScale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+                  panel.Children.Add(icon);
+
+                  var glow = new DropShadowEffect { Color = Color.FromRgb(179, 136, 255), BlurRadius = 10, ShadowDepth = 0, Opacity = 1 };
+                  glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(10.0, 32.0, new Duration(TimeSpan.FromSeconds(1.5))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  panel.Children.Add(new TextBlock
+                  {
+                      Text = "Screen Share",
+                      FontSize = 36,
+                      FontWeight = FontWeights.Bold,
+                      Foreground = Brushes.White,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Margin = new Thickness(0, 4, 0, 0),
+                      Effect = glow
+                  });
+                  panel.Children.Add(new TextBlock
+                  {
+                      Text = "Scan this QR with the Screen Share app on your phone",
+                      FontSize = 15,
+                      Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 230)),
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Margin = new Thickness(0, 4, 0, 18)
+                  });
+
+                  var qrImage = new Image { Width = 290, Height = 290, Stretch = Stretch.Uniform };
+                  RenderOptions.SetBitmapScalingMode(qrImage, BitmapScalingMode.NearestNeighbor);
+                  var qrGlow = new DropShadowEffect { Color = Color.FromRgb(224, 64, 251), BlurRadius = 15, ShadowDepth = 0, Opacity = 0.8 };
+                  qrGlow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(15.0, 40.0, new Duration(TimeSpan.FromSeconds(2))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  var qrCard = new Border
+                  {
+                      Background = Brushes.White,
+                      CornerRadius = new CornerRadius(20),
+                      Padding = new Thickness(14),
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Child = qrImage,
+                      Effect = qrGlow
+                  };
+                  panel.Children.Add(qrCard);
+
+                  var info = new TextBlock
+                  {
+                      FontSize = 13,
+                      Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 230)),
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      TextAlignment = TextAlignment.Center,
+                      TextWrapping = TextWrapping.Wrap,
+                      Margin = new Thickness(0, 14, 0, 0)
+                  };
+                  panel.Children.Add(info);
+
+                  status = new TextBlock
+                  {
+                      Text = "Waiting for your phone...",
+                      FontSize = 17,
+                      FontWeight = FontWeights.SemiBold,
+                      Foreground = Brushes.White,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      TextAlignment = TextAlignment.Center,
+                      TextWrapping = TextWrapping.Wrap,
+                      Margin = new Thickness(0, 10, 0, 22)
+                  };
+                  status.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.45, new Duration(TimeSpan.FromSeconds(1.2))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  panel.Children.Add(status);
+
+                  var credit = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 15 };
+                  credit.Inlines.Add(new System.Windows.Documents.Run("Made with \u2665 by ") { Foreground = Brushes.White });
+                  credit.Inlines.Add(new System.Windows.Documents.Run("Dr.ahmad") { Foreground = new SolidColorBrush(Color.FromRgb(255, 215, 64)), FontWeight = FontWeights.Bold });
+                  panel.Children.Add(credit);
+
+                  var link = new TextBlock
+                  {
+                      Text = "discord.gg/ll4",
+                      FontSize = 15,
+                      FontWeight = FontWeights.SemiBold,
+                      Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218)),
+                      TextDecorations = TextDecorations.Underline,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Cursor = Cursors.Hand,
+                      Margin = new Thickness(0, 5, 0, 0)
+                  };
+                  link.MouseLeftButtonUp += (s, e) =>
+                  {
+                      try { Process.Start(new ProcessStartInfo("https://discord.gg/ll4") { UseShellExecute = true }); } catch { }
+                  };
+                  link.MouseEnter += (s, e) => link.Foreground = Brushes.White;
+                  link.MouseLeave += (s, e) => link.Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218));
+                  panel.Children.Add(link);
+
+                  waitHost = new Viewbox { Stretch = Stretch.Uniform, Margin = new Thickness(20), Child = panel };
+                  host.Children.Add(waitHost);
+
+                  // ---------- viewing panel ----------
+                  view = new Image { Stretch = Stretch.Uniform };
+                  RenderOptions.SetBitmapScalingMode(view, BitmapScalingMode.HighQuality);
+                  viewHost = new Grid { Background = Brushes.Black, Visibility = Visibility.Collapsed };
+                  viewHost.Children.Add(view);
+                  viewHost.Children.Add(new TextBlock
+                  {
+                      Text = "Dr.ahmad  |  discord.gg/ll4  |  F11 / double-click = fullscreen",
+                      Foreground = Brushes.White,
+                      Opacity = 0.4,
+                      FontSize = 12,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      VerticalAlignment = VerticalAlignment.Bottom,
+                      Margin = new Thickness(0, 0, 0, 6),
+                      IsHitTestVisible = false
+                  });
+                  viewHost.MouseLeftButtonDown += (s, e) => { if (e.ClickCount == 2) ToggleFull(); };
+                  host.Children.Add(viewHost);
+
+                  KeyDown += (s, e) =>
+                  {
+                      if (e.Key == Key.F11) ToggleFull();
+                      else if (e.Key == Key.Escape && full) ToggleFull();
+                  };
+
+                  Loaded += (s, e) =>
+                  {
+                      panel.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(900))));
+                      slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(40.0, 0.0, new Duration(TimeSpan.FromMilliseconds(900))) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                  };
+
+                  Closed += (s, e) =>
+                  {
+                      try { listener.Stop(); } catch { }
+                      Environment.Exit(0);
+                  };
+
+                  // ---------- server ----------
+                  token = NewToken();
+                  string ip = GetLanIp();
+                  try
+                  {
+                      listener = new TcpListener(IPAddress.Any, 0);
+                      listener.Start();
+                      int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                      string text = "SCRSHARE|" + ip + "|" + port + "|" + token;
+                      qrImage.Source = MakeQr(text);
+                      info.Text = "Laptop address: " + ip + "\nPhone and laptop must be on the same Wi-Fi.";
+                      Task.Run(new Action(ServerLoop));
+                  }
+                  catch (Exception ex)
+                  {
+                      status.Text = "Error: " + ex.Message;
+                  }
+              }
+
+              static string NewToken()
+              {
+                  var b = new byte[4];
+                  System.Security.Cryptography.RandomNumberGenerator.Fill(b);
+                  return BitConverter.ToString(b).Replace("-", "");
+              }
+
+              static string GetLanIp()
+              {
+                  string best = null;
+                  int bestScore = -1;
+                  foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                  {
+                      if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                      if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                      var props = ni.GetIPProperties();
+                      bool hasGateway = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+                      string desc = (ni.Name + " " + ni.Description).ToLowerInvariant();
+                      bool virt = desc.Contains("virtual") || desc.Contains("vmware") || desc.Contains("vbox") || desc.Contains("hyper-v") || desc.Contains("vethernet") || desc.Contains("tap-windows") || desc.Contains("wsl");
+                      foreach (var ua in props.UnicastAddresses)
+                      {
+                          if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                          string ip = ua.Address.ToString();
+                          if (ip.StartsWith("169.254.")) continue;
+                          int score = 0;
+                          if (hasGateway) score += 10;
+                          if (!virt) score += 5;
+                          if (ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) score += 2;
+                          if (score > bestScore)
+                          {
+                              bestScore = score;
+                              best = ip;
+                          }
+                      }
+                  }
+                  return best ?? "127.0.0.1";
+              }
+
+              static BitmapImage MakeQr(string text)
+              {
+                  var gen = new QRCoder.QRCodeGenerator();
+                  var data = gen.CreateQrCode(text, QRCoder.QRCodeGenerator.ECCLevel.M);
+                  var png = new QRCoder.PngByteQRCode(data);
+                  byte[] bytes = png.GetGraphic(12);
+                  var bi = new BitmapImage();
+                  bi.BeginInit();
+                  bi.CacheOption = BitmapCacheOption.OnLoad;
+                  bi.StreamSource = new MemoryStream(bytes);
+                  bi.EndInit();
+                  bi.Freeze();
+                  return bi;
+              }
+
+              void ToggleFull()
+              {
+                  if (!full)
+                  {
+                      WindowStyle = WindowStyle.None;
+                      WindowState = WindowState.Maximized;
+                      full = true;
+                  }
+                  else
+                  {
+                      WindowState = WindowState.Normal;
+                      WindowStyle = WindowStyle.SingleBorderWindow;
+                      full = false;
+                  }
+              }
+
+              void ShowViewing()
+              {
+                  waitHost.Visibility = Visibility.Collapsed;
+                  viewHost.Visibility = Visibility.Visible;
+              }
+
+              void ShowWaiting()
+              {
+                  if (full) ToggleFull();
+                  view.Source = null;
+                  viewHost.Visibility = Visibility.Collapsed;
+                  waitHost.Visibility = Visibility.Visible;
+                  status.Text = "Waiting for your phone...";
+              }
+
+              static void ReadFull(NetworkStream ns, byte[] buf, int count)
+              {
+                  int off = 0;
+                  while (off < count)
+                  {
+                      int r = ns.Read(buf, off, count - off);
+                      if (r <= 0) throw new EndOfStreamException();
+                      off += r;
+                  }
+              }
+
+              void ServerLoop()
+              {
+                  while (true)
+                  {
+                      TcpClient client;
+                      try { client = listener.AcceptTcpClient(); }
+                      catch { return; }
+
+                      try { Handle(client); }
+                      catch { }
+                      finally
+                      {
+                          try { client.Close(); } catch { }
+                          Dispatcher.BeginInvoke(new Action(ShowWaiting));
+                      }
+                  }
+              }
+
+              void Handle(TcpClient c)
+              {
+                  c.NoDelay = true;
+                  c.ReceiveTimeout = 8000;
+                  NetworkStream ns = c.GetStream();
+
+                  var lenBuf = new byte[2];
+                  ReadFull(ns, lenBuf, 2);
+                  int tl = (lenBuf[0] << 8) | lenBuf[1];
+                  if (tl <= 0 || tl > 64) return;
+                  var tb = new byte[tl];
+                  ReadFull(ns, tb, tl);
+                  string tok = Encoding.UTF8.GetString(tb);
+                  if (tok != token) return;
+
+                  Dispatcher.BeginInvoke(new Action(ShowViewing));
+
+                  var hdr = new byte[4];
+                  while (true)
+                  {
+                      ReadFull(ns, hdr, 4);
+                      int len = BinaryPrimitives.ReadInt32BigEndian(hdr);
+                      if (len == 0) continue;
+                      if (len < 0 || len > 20000000) return;
+
+                      var data = new byte[len];
+                      ReadFull(ns, data, len);
+
+                      if (Interlocked.Exchange(ref pending, 1) == 1) continue;
+
+                      BitmapImage bi;
+                      try
+                      {
+                          bi = new BitmapImage();
+                          bi.BeginInit();
+                          bi.CacheOption = BitmapCacheOption.OnLoad;
+                          bi.StreamSource = new MemoryStream(data);
+                          bi.EndInit();
+                          bi.Freeze();
+                      }
+                      catch
+                      {
+                          Interlocked.Exchange(ref pending, 0);
+                          continue;
+                      }
+
+                      var frame = bi;
+                      Dispatcher.BeginInvoke(new Action(() =>
+                      {
+                          view.Source = frame;
+                          Interlocked.Exchange(ref pending, 0);
+                      }));
+                  }
+              }
+          }
+          EOF
+
+      - name: Publish receiver
+        run: dotnet publish receiver/ScreenShareReceiver.csproj -c Release -r win-x64 -o out_pc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pc
+          path: out_pc/ScreenShareReceiver.exe
+
+  phone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Prepare Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+
+      - name: Generate Android project
+        shell: bash
+        run: |
+          mkdir -p android/app/src/main/java/com/drahmad/screenshare
+
+          cat > android/settings.gradle << 'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "ScreenShare"
+          include ':app'
+          EOF
+
+          cat > android/build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat > android/gradle.properties << 'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat > android/app/build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.drahmad.screenshare'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.drahmad.screenshare'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+          }
+          EOF
+
+          cat > android/app/src/main/AndroidManifest.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:tools="http://schemas.android.com/tools">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <application
+                  android:label="Screen Share"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <activity
+                      android:name="com.journeyapps.barcodescanner.CaptureActivity"
+                      android:screenOrientation="fullSensor"
+                      tools:replace="android:screenOrientation" />
+
+                  <service
+                      android:name=".ShareService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaProjection" />
+              </application>
+          </manifest>
+          EOF
+
+          cat > android/app/src/main/java/com/drahmad/screenshare/MainActivity.java << 'EOF'
+          package com.drahmad.screenshare;
+
+          import android.animation.ObjectAnimator;
+          import android.animation.ValueAnimator;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.graphics.Color;
+          import android.graphics.Paint;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.media.projection.MediaProjectionManager;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          import com.google.zxing.integration.android.IntentIntegrator;
+          import com.google.zxing.integration.android.IntentResult;
+
+          public class MainActivity extends Activity {
+              private static final int REQ_PROJECTION = 2002;
+              private static final int REQ_NOTIF = 3003;
+
+              private String host;
+              private String token;
+              private int port;
+              private TextView status;
+              private Button scanBtn;
+              private Button stopBtn;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  buildUi();
+                  if (Build.VERSION.SDK_INT >= 33
+                          && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
+                  }
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  refresh();
+              }
+
+              private int dp(int v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+
+              private GradientDrawable pill(int c1, int c2) {
+                  GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{c1, c2});
+                  g.setCornerRadius(dp(30));
+                  return g;
+              }
+
+              private TextView text(String s, int sp, int color, boolean bold) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(sp);
+                  t.setTextColor(color);
+                  t.setGravity(Gravity.CENTER);
+                  if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+                  return t;
+              }
+
+              private void pulse(View v, float to) {
+                  ObjectAnimator x = ObjectAnimator.ofFloat(v, "scaleX", 1f, to);
+                  ObjectAnimator y = ObjectAnimator.ofFloat(v, "scaleY", 1f, to);
+                  ObjectAnimator[] list = new ObjectAnimator[]{x, y};
+                  for (ObjectAnimator a : list) {
+                      a.setDuration(1000);
+                      a.setRepeatCount(ValueAnimator.INFINITE);
+                      a.setRepeatMode(ValueAnimator.REVERSE);
+                      a.start();
+                  }
+              }
+
+              private Button makeButton(String label, int c1, int c2) {
+                  Button b = new Button(this);
+                  b.setText(label);
+                  b.setAllCaps(false);
+                  b.setTextSize(20);
+                  b.setTextColor(Color.WHITE);
+                  b.setTypeface(Typeface.DEFAULT_BOLD);
+                  b.setBackground(pill(c1, c2));
+                  b.setPadding(dp(50), dp(12), dp(50), dp(12));
+                  return b;
+              }
+
+              private void buildUi() {
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setGravity(Gravity.CENTER);
+                  root.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+                  final GradientDrawable bg = new GradientDrawable(
+                          GradientDrawable.Orientation.TL_BR,
+                          new int[]{0xFF0F0C29, 0xFF302B63, 0xFF24243E});
+                  root.setBackground(bg);
+                  ValueAnimator va = ValueAnimator.ofArgb(0xFF302B63, 0xFF6A1B9A);
+                  va.setDuration(4000);
+                  va.setRepeatCount(ValueAnimator.INFINITE);
+                  va.setRepeatMode(ValueAnimator.REVERSE);
+                  va.addUpdateListener(a -> bg.setColors(new int[]{0xFF0F0C29, (Integer) a.getAnimatedValue(), 0xFF24243E}));
+                  va.start();
+
+                  TextView icon = text("\uD83D\uDCF1", 64, Color.WHITE, false);
+                  pulse(icon, 1.15f);
+                  root.addView(icon);
+
+                  root.addView(text("Screen Share", 34, Color.WHITE, true));
+
+                  TextView sub = text("Show your phone screen on your laptop", 15, 0xFFC8C8E6, false);
+                  sub.setPadding(0, dp(4), 0, dp(36));
+                  root.addView(sub);
+
+                  scanBtn = makeButton("Scan QR", 0xFF7C4DFF, 0xFFE040FB);
+                  scanBtn.setOnClickListener(v -> startScan());
+                  pulse(scanBtn, 1.06f);
+                  root.addView(scanBtn, new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+                  stopBtn = makeButton("Stop sharing", 0xFFD32F2F, 0xFFFF5252);
+                  stopBtn.setVisibility(View.GONE);
+                  stopBtn.setOnClickListener(v -> {
+                      stopService(new Intent(this, ShareService.class));
+                      ShareService.active = false;
+                      status.setText("Stopped.");
+                      refresh();
+                  });
+                  root.addView(stopBtn, new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+                  status = text("Ready", 15, 0xFFC8C8E6, false);
+                  status.setPadding(0, dp(24), 0, dp(40));
+                  root.addView(status);
+
+                  TextView credit = text("Made with \u2665 by Dr.ahmad", 15, Color.WHITE, false);
+                  root.addView(credit);
+
+                  TextView link = text("discord.gg/ll4", 15, 0xFF7289DA, true);
+                  link.setPaintFlags(link.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+                  link.setPadding(0, dp(6), 0, 0);
+                  link.setOnClickListener(v -> {
+                      try {
+                          startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/ll4")));
+                      } catch (Exception e) {
+                          // ignore
+                      }
+                  });
+                  root.addView(link);
+
+                  root.setAlpha(0f);
+                  setContentView(root);
+                  root.animate().alpha(1f).setDuration(900).start();
+              }
+
+              private void refresh() {
+                  boolean a = ShareService.active;
+                  stopBtn.setVisibility(a ? View.VISIBLE : View.GONE);
+                  scanBtn.setVisibility(a ? View.GONE : View.VISIBLE);
+                  String cur = status.getText().toString();
+                  if (a) {
+                      status.setText("Sharing your screen...");
+                  } else if (cur.startsWith("Sharing") || cur.startsWith("Connecting")) {
+                      status.setText("Ready");
+                  }
+              }
+
+              private void startScan() {
+                  IntentIntegrator ii = new IntentIntegrator(this);
+                  ii.setPrompt("Scan the QR code shown on your laptop");
+                  ii.setBeepEnabled(false);
+                  ii.setOrientationLocked(false);
+                  ii.initiateScan();
+              }
+
+              private void handleQr(String s) {
+                  String[] p = s.trim().split("\\|");
+                  if (p.length != 4 || !p[0].equals("SCRSHARE")) {
+                      status.setText("This is not a Screen Share QR code.");
+                      return;
+                  }
+                  try {
+                      host = p[1];
+                      port = Integer.parseInt(p[2]);
+                      token = p[3];
+                  } catch (NumberFormatException e) {
+                      status.setText("Invalid QR code.");
+                      return;
+                  }
+                  status.setText("Allow screen capture...");
+                  MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+                  startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION);
+              }
+
+              private void startShare(int resultCode, Intent data) {
+                  Intent si = new Intent(this, ShareService.class);
+                  si.putExtra("code", resultCode);
+                  si.putExtra("data", data);
+                  si.putExtra("host", host);
+                  si.putExtra("port", port);
+                  si.putExtra("token", token);
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      startForegroundService(si);
+                  } else {
+                      startService(si);
+                  }
+                  status.setText("Connecting...");
+                  moveTaskToBack(true);
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  IntentResult r = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
+                  if (r != null) {
+                      if (r.getContents() != null) {
+                          handleQr(r.getContents());
+                      } else {
+                          status.setText("Scan cancelled.");
+                      }
+                      return;
+                  }
+                  if (requestCode == REQ_PROJECTION) {
+                      if (resultCode == RESULT_OK && data != null) {
+                          startShare(resultCode, data);
+                      } else {
+                          status.setText("Screen capture was not allowed.");
+                      }
+                  }
+              }
+          }
+          EOF
+
+          cat > android/app/src/main/java/com/drahmad/screenshare/ShareService.java << 'EOF'
+          package com.drahmad.screenshare;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.graphics.Bitmap;
+          import android.graphics.PixelFormat;
+          import android.hardware.display.DisplayManager;
+          import android.hardware.display.VirtualDisplay;
+          import android.media.Image;
+          import android.media.ImageReader;
+          import android.media.projection.MediaProjection;
+          import android.media.projection.MediaProjectionManager;
+          import android.os.Build;
+          import android.os.Handler;
+          import android.os.HandlerThread;
+          import android.os.IBinder;
+          import android.os.Looper;
+          import android.os.SystemClock;
+          import android.util.DisplayMetrics;
+          import android.view.Display;
+          import android.widget.Toast;
+
+          import java.io.BufferedOutputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.io.DataOutputStream;
+          import java.net.InetSocketAddress;
+          import java.net.Socket;
+
+          public class ShareService extends Service {
+              static volatile boolean active = false;
+
+              private static final String CHANNEL = "share";
+
+              private final Handler main = new Handler(Looper.getMainLooper());
+              private HandlerThread thread;
+              private Handler handler;
+              private MediaProjection projection;
+              private VirtualDisplay vdisplay;
+              private ImageReader reader;
+              private DisplayManager displayManager;
+              private DisplayManager.DisplayListener displayListener;
+              private volatile Socket socket;
+              private volatile DataOutputStream out;
+              private volatile boolean running = false;
+              private volatile long lastSend = 0;
+              private int curW = 0;
+              private int curH = 0;
+
+              private final Runnable heartbeat = new Runnable() {
+                  @Override
+                  public void run() {
+                      if (!running) return;
+                      try {
+                          long now = SystemClock.uptimeMillis();
+                          if (out != null && now - lastSend >= 2000) {
+                              out.writeInt(0);
+                              out.flush();
+                              lastSend = now;
+                          }
+                      } catch (Exception e) {
+                          stopSelf();
+                          return;
+                      }
+                      handler.postDelayed(this, 1000);
+                  }
+              };
+
+              @Override
+              public IBinder onBind(Intent intent) {
+                  return null;
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  if (intent == null) {
+                      stopSelf();
+                      return START_NOT_STICKY;
+                  }
+                  if ("STOP".equals(intent.getAction())) {
+                      stopSelf();
+                      return START_NOT_STICKY;
+                  }
+
+                  startForegroundNow();
+                  if (running) return START_NOT_STICKY;
+
+                  running = true;
+                  active = true;
+                  thread = new HandlerThread("capture");
+                  thread.start();
+                  handler = new Handler(thread.getLooper());
+
+                  final int code = intent.getIntExtra("code", 0);
+                  final Intent data = intent.getParcelableExtra("data");
+                  final String host = intent.getStringExtra("host");
+                  final int port = intent.getIntExtra("port", 0);
+                  final String token = intent.getStringExtra("token");
+
+                  new Thread(() -> connectAndStart(host, port, token, code, data)).start();
+                  return START_NOT_STICKY;
+              }
+
+              private void startForegroundNow() {
+                  NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Screen sharing", NotificationManager.IMPORTANCE_LOW));
+                  }
+                  Intent stop = new Intent(this, ShareService.class);
+                  stop.setAction("STOP");
+                  PendingIntent pi = PendingIntent.getService(this, 0, stop,
+                          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+                  Notification.Builder nb;
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      nb = new Notification.Builder(this, CHANNEL);
+                  } else {
+                      nb = new Notification.Builder(this);
+                  }
+                  nb.setContentTitle("Screen Share");
+                  nb.setContentText("Sharing your screen - tap to stop");
+                  nb.setSmallIcon(android.R.drawable.ic_menu_camera);
+                  nb.setContentIntent(pi);
+                  Notification n = nb.build();
+
+                  if (Build.VERSION.SDK_INT >= 29) {
+                      startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                  } else {
+                      startForeground(1, n);
+                  }
+              }
+
+              private void toast(String msg) {
+                  Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_LONG).show();
+              }
+
+              private void connectAndStart(String host, int port, String token, int code, Intent data) {
+                  try {
+                      Socket s = new Socket();
+                      s.connect(new InetSocketAddress(host, port), 6000);
+                      s.setTcpNoDelay(true);
+                      DataOutputStream o = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 1 << 16));
+                      o.writeUTF(token);
+                      o.flush();
+                      socket = s;
+                      out = o;
+                      main.post(() -> startCapture(code, data));
+                  } catch (Exception e) {
+                      final String msg = e.getMessage() == null ? "" : e.getMessage();
+                      main.post(() -> {
+                          toast("Connection failed. Same Wi-Fi? Firewall? " + msg);
+                          stopSelf();
+                      });
+                  }
+              }
+
+              private void startCapture(int code, Intent data) {
+                  if (!running) return;
+                  try {
+                      MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                      projection = mpm.getMediaProjection(code, data);
+                      projection.registerCallback(new MediaProjection.Callback() {
+                          @Override
+                          public void onStop() {
+                              stopSelf();
+                          }
+                      }, main);
+
+                      displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+                      applySize(true);
+
+                      displayListener = new DisplayManager.DisplayListener() {
+                          @Override
+                          public void onDisplayAdded(int displayId) {
+                          }
+
+                          @Override
+                          public void onDisplayRemoved(int displayId) {
+                          }
+
+                          @Override
+                          public void onDisplayChanged(int displayId) {
+                              if (displayId == Display.DEFAULT_DISPLAY) applySize(false);
+                          }
+                      };
+                      displayManager.registerDisplayListener(displayListener, main);
+                      handler.postDelayed(heartbeat, 1000);
+                  } catch (Exception e) {
+                      toast("Could not start capture: " + e.getMessage());
+                      stopSelf();
+                  }
+              }
+
+              private synchronized void applySize(boolean first) {
+                  try {
+                      Display d = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+                      DisplayMetrics m = new DisplayMetrics();
+                      d.getRealMetrics(m);
+                      int w = m.widthPixels;
+                      int h = m.heightPixels;
+                      float scale = Math.min(1f, 1280f / Math.max(w, h));
+                      int sw = Math.max(2, Math.round(w * scale) & ~1);
+                      int sh = Math.max(2, Math.round(h * scale) & ~1);
+                      if (!first && sw == curW && sh == curH) return;
+                      curW = sw;
+                      curH = sh;
+
+                      ImageReader nr = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 2);
+                      nr.setOnImageAvailableListener(r -> onFrame(r), handler);
+                      if (first) {
+                          vdisplay = projection.createVirtualDisplay("ScreenShare", sw, sh, m.densityDpi,
+                                  DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, nr.getSurface(), null, null);
+                      } else {
+                          vdisplay.resize(sw, sh, m.densityDpi);
+                          vdisplay.setSurface(nr.getSurface());
+                      }
+                      ImageReader old = reader;
+                      reader = nr;
+                      if (old != null) old.close();
+                  } catch (Exception e) {
+                      toast("Display error: " + e.getMessage());
+                      stopSelf();
+                  }
+              }
+
+              private void onFrame(ImageReader r) {
+                  Image img = null;
+                  try {
+                      if (!running || out == null) return;
+
+                      long wait = 50 - (SystemClock.uptimeMillis() - lastSend);
+                      if (wait > 0) Thread.sleep(wait);
+
+                      img = r.acquireLatestImage();
+                      if (img == null) return;
+
+                      int w = img.getWidth();
+                      int h = img.getHeight();
+                      Image.Plane plane = img.getPlanes()[0];
+                      int pixelStride = plane.getPixelStride();
+                      int rowStride = plane.getRowStride();
+                      int padding = rowStride - pixelStride * w;
+
+                      Bitmap bmp = Bitmap.createBitmap(w + padding / pixelStride, h, Bitmap.Config.ARGB_8888);
+                      bmp.copyPixelsFromBuffer(plane.getBuffer());
+                      Bitmap use = padding > 0 ? Bitmap.createBitmap(bmp, 0, 0, w, h) : bmp;
+
+                      ByteArrayOutputStream bos = new ByteArrayOutputStream(1 << 17);
+                      use.compress(Bitmap.CompressFormat.JPEG, 60, bos);
+                      if (use != bmp) use.recycle();
+                      bmp.recycle();
+
+                      byte[] jpg = bos.toByteArray();
+                      out.writeInt(jpg.length);
+                      out.write(jpg);
+                      out.flush();
+                      lastSend = SystemClock.uptimeMillis();
+                  } catch (Exception e) {
+                      stopSelf();
+                  } finally {
+                      if (img != null) img.close();
+                  }
+              }
+
+              @Override
+              public void onDestroy() {
+                  running = false;
+                  active = false;
+                  try {
+                      if (displayManager != null && displayListener != null) {
+                          displayManager.unregisterDisplayListener(displayListener);
+                      }
+                  } catch (Exception e) {
+                  }
+                  try {
+                      if (vdisplay != null) vdisplay.release();
+                  } catch (Exception e) {
+                  }
+                  try {
+                      if (reader != null) reader.close();
+                  } catch (Exception e) {
+                  }
+                  try {
+                      if (projection != null) projection.stop();
+                  } catch (Exception e) {
+                  }
+                  try {
+                      if (socket != null) socket.close();
+                  } catch (Exception e) {
+                  }
+                  if (thread != null) thread.quitSafely();
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+      - name: Build APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk ScreenShare.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phone
+          path: ScreenShare.apk
+
+  release:
+    needs: [pc, phone]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: pc
+          path: dl-pc
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: phone
+          path: dl-phone
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: screenshare-${{ github.run_number }}
+          files: |
+            dl-pc/ScreenShareReceiver.exe
+            dl-phone/ScreenShare.apk
