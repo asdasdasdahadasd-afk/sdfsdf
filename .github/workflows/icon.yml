@@ -230,18 +230,26 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          cd PrankApp
-          dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ../out
-      - name: Locate exe
+          Set-Location PrankApp
+          dotnet build -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:PublishReadyToRun=false
+          if ($LASTEXITCODE -ne 0) { throw "dotnet build failed with exit code $LASTEXITCODE" }
+          Write-Host "=== Searching for produced exe ==="
+          Get-ChildItem -Path .\bin -Recurse -Filter *.exe | Select-Object FullName, Length
+      - name: Locate and stage exe
         shell: pwsh
         run: |
-          Write-Host "Contents of out dir:"
-          Get-ChildItem -Path ../out -Recurse | Select-Object FullName, Length
-          $exe = Get-ChildItem -Path ../out -Recurse -Filter *.exe | Select-Object -First 1
-          if (-not $exe) { throw "No EXE found in out dir" }
-          Write-Host "Found: $($exe.FullName)"
-          Copy-Item $exe.FullName -Destination ./PrankApp.exe -Force
-          Get-ChildItem ./PrankApp.exe | Select-Object Name, Length
+          $exe = Get-ChildItem -Path .\PrankApp\bin -Recurse -Filter PrankApp.exe | Select-Object -First 1
+          if (-not $exe) {
+            Write-Host "=== Full bin tree for debugging ==="
+            Get-ChildItem -Path .\PrankApp -Recurse | Select-Object FullName
+            throw "PrankApp.exe not found under PrankApp\\bin"
+          }
+          Write-Host "Found: $($exe.FullName) size=$($exe.Length)"
+          Copy-Item $exe.FullName -Destination .\PrankApp.exe -Force
+          Get-ChildItem .\PrankApp.exe | Select-Object Name, Length
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
