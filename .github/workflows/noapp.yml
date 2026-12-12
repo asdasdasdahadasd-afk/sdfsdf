@@ -1,0 +1,489 @@
+name: Build Screen Share No App
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Download scrcpy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p noapp
+          gh release download --repo Genymobile/scrcpy --pattern "scrcpy-win64-*.zip" --dir noapp
+          mv noapp/scrcpy-win64-*.zip noapp/scrcpy.zip
+          ls -la noapp
+
+      - name: Generate project
+        shell: bash
+        run: |
+          cat > noapp/app.manifest << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+            <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+              <security>
+                <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
+                  <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+                </requestedPrivileges>
+              </security>
+            </trustInfo>
+          </assembly>
+          EOF
+
+          cat > noapp/ScreenShareNoApp.csproj << 'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>WinExe</OutputType>
+              <TargetFramework>net8.0-windows</TargetFramework>
+              <UseWPF>true</UseWPF>
+              <AssemblyName>ScreenShareNoApp</AssemblyName>
+              <ApplicationManifest>app.manifest</ApplicationManifest>
+              <PublishSingleFile>true</PublishSingleFile>
+              <SelfContained>true</SelfContained>
+              <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+              <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+              <Company>Dr.ahmad</Company>
+              <Product>Screen Share No App</Product>
+              <Copyright>(c) Dr.ahmad - discord.gg/ll4</Copyright>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="QRCoder" Version="1.4.3" />
+              <EmbeddedResource Include="scrcpy.zip" LogicalName="scrcpy" />
+            </ItemGroup>
+          </Project>
+          EOF
+
+          cat > noapp/Program.cs << 'EOF'
+          using System;
+          using System.Diagnostics;
+          using System.IO;
+          using System.IO.Compression;
+          using System.Linq;
+          using System.Reflection;
+          using System.Threading;
+          using System.Threading.Tasks;
+          using System.Windows;
+          using System.Windows.Controls;
+          using System.Windows.Input;
+          using System.Windows.Media;
+          using System.Windows.Media.Animation;
+          using System.Windows.Media.Effects;
+          using System.Windows.Media.Imaging;
+
+          class Program
+          {
+              [STAThread]
+              static void Main()
+              {
+                  new Application().Run(new Mirror());
+              }
+          }
+
+          class Mirror : Window
+          {
+              Image qrImage;
+              TextBlock status;
+              string workDir;
+              string adbExe;
+              string scrcpyExe;
+
+              public Mirror()
+              {
+                  Title = "Screen Share (No App) - Dr.ahmad";
+                  Width = 900;
+                  Height = 860;
+                  MinWidth = 560;
+                  MinHeight = 700;
+                  WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+                  var bg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                  var s1 = new GradientStop(Color.FromRgb(15, 12, 41), 0);
+                  var s2 = new GradientStop(Color.FromRgb(48, 43, 99), 0.55);
+                  var s3 = new GradientStop(Color.FromRgb(36, 36, 62), 1);
+                  bg.GradientStops.Add(s1);
+                  bg.GradientStops.Add(s2);
+                  bg.GradientStops.Add(s3);
+                  Background = bg;
+                  s1.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(26, 35, 126), new Duration(TimeSpan.FromSeconds(4))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s2.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(106, 27, 154), new Duration(TimeSpan.FromSeconds(5))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  s3.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(13, 71, 161), new Duration(TimeSpan.FromSeconds(6))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+
+                  var panel = new StackPanel { Width = 500, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                  var slide = new TranslateTransform(0, 40);
+                  panel.RenderTransform = slide;
+                  panel.Opacity = 0;
+
+                  var iconScale = new ScaleTransform(1, 1);
+                  var icon = new TextBlock
+                  {
+                      Text = "\U0001F4F1",
+                      FontSize = 54,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      RenderTransformOrigin = new Point(0.5, 0.5),
+                      RenderTransform = iconScale
+                  };
+                  var pulse = new DoubleAnimation(1.0, 1.15, new Duration(TimeSpan.FromSeconds(1))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+                  iconScale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
+                  iconScale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+                  panel.Children.Add(icon);
+
+                  var glow = new DropShadowEffect { Color = Color.FromRgb(179, 136, 255), BlurRadius = 10, ShadowDepth = 0, Opacity = 1 };
+                  glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(10.0, 32.0, new Duration(TimeSpan.FromSeconds(1.5))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  panel.Children.Add(new TextBlock
+                  {
+                      Text = "Screen Share",
+                      FontSize = 36,
+                      FontWeight = FontWeights.Bold,
+                      Foreground = Brushes.White,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Margin = new Thickness(0, 4, 0, 0),
+                      Effect = glow
+                  });
+                  panel.Children.Add(new TextBlock
+                  {
+                      Text = "Show your phone on this laptop - no app on the phone",
+                      FontSize = 15,
+                      Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 230)),
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Margin = new Thickness(0, 4, 0, 14)
+                  });
+
+                  qrImage = new Image { Width = 250, Height = 250, Stretch = Stretch.Uniform };
+                  RenderOptions.SetBitmapScalingMode(qrImage, BitmapScalingMode.NearestNeighbor);
+                  var qrGlow = new DropShadowEffect { Color = Color.FromRgb(224, 64, 251), BlurRadius = 15, ShadowDepth = 0, Opacity = 0.8 };
+                  qrGlow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(15.0, 40.0, new Duration(TimeSpan.FromSeconds(2))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  panel.Children.Add(new Border
+                  {
+                      Background = Brushes.White,
+                      CornerRadius = new CornerRadius(20),
+                      Padding = new Thickness(12),
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Child = qrImage,
+                      Effect = qrGlow
+                  });
+
+                  panel.Children.Add(new TextBlock
+                  {
+                      Text = "Setup on the phone (Android 11+), one time:\n" +
+                             "1) Settings > About phone > tap Build number 7 times\n" +
+                             "2) Settings > Developer options > turn ON Wireless debugging\n" +
+                             "3) Tap Wireless debugging > Pair device with QR code\n" +
+                             "4) Scan the QR above (phone and laptop on the same Wi-Fi)",
+                      FontSize = 13,
+                      Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 230)),
+                      TextWrapping = TextWrapping.Wrap,
+                      Margin = new Thickness(10, 16, 10, 0)
+                  });
+
+                  status = new TextBlock
+                  {
+                      Text = "Starting...",
+                      FontSize = 17,
+                      FontWeight = FontWeights.SemiBold,
+                      Foreground = Brushes.White,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      TextAlignment = TextAlignment.Center,
+                      TextWrapping = TextWrapping.Wrap,
+                      Margin = new Thickness(0, 14, 0, 18)
+                  };
+                  status.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.5, new Duration(TimeSpan.FromSeconds(1.2))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                  panel.Children.Add(status);
+
+                  var credit = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 15 };
+                  credit.Inlines.Add(new System.Windows.Documents.Run("Made with \u2665 by ") { Foreground = Brushes.White });
+                  credit.Inlines.Add(new System.Windows.Documents.Run("Dr.ahmad") { Foreground = new SolidColorBrush(Color.FromRgb(255, 215, 64)), FontWeight = FontWeights.Bold });
+                  panel.Children.Add(credit);
+
+                  var link = new TextBlock
+                  {
+                      Text = "discord.gg/ll4",
+                      FontSize = 15,
+                      FontWeight = FontWeights.SemiBold,
+                      Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218)),
+                      TextDecorations = TextDecorations.Underline,
+                      HorizontalAlignment = HorizontalAlignment.Center,
+                      Cursor = Cursors.Hand,
+                      Margin = new Thickness(0, 5, 0, 0)
+                  };
+                  link.MouseLeftButtonUp += (s, e) =>
+                  {
+                      try { Process.Start(new ProcessStartInfo("https://discord.gg/ll4") { UseShellExecute = true }); } catch { }
+                  };
+                  link.MouseEnter += (s, e) => link.Foreground = Brushes.White;
+                  link.MouseLeave += (s, e) => link.Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218));
+                  panel.Children.Add(link);
+
+                  Content = new Viewbox { Stretch = Stretch.Uniform, Margin = new Thickness(20), Child = panel };
+
+                  Loaded += (s, e) =>
+                  {
+                      panel.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(900))));
+                      slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(40.0, 0.0, new Duration(TimeSpan.FromMilliseconds(900))) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                  };
+
+                  Closed += (s, e) =>
+                  {
+                      try
+                      {
+                          foreach (var p in Process.GetProcessesByName("scrcpy"))
+                          {
+                              try { p.Kill(); } catch { }
+                          }
+                      }
+                      catch { }
+                      Environment.Exit(0);
+                  };
+
+                  Task.Run(new Action(Flow));
+              }
+
+              void SetStatus(string text)
+              {
+                  Dispatcher.BeginInvoke(new Action(() => status.Text = text));
+              }
+
+              void ShowQr(string text)
+              {
+                  Dispatcher.Invoke(new Action(() => qrImage.Source = MakeQr(text)));
+              }
+
+              static BitmapImage MakeQr(string text)
+              {
+                  var gen = new QRCoder.QRCodeGenerator();
+                  var data = gen.CreateQrCode(text, QRCoder.QRCodeGenerator.ECCLevel.M);
+                  var png = new QRCoder.PngByteQRCode(data);
+                  byte[] bytes = png.GetGraphic(12);
+                  var bi = new BitmapImage();
+                  bi.BeginInit();
+                  bi.CacheOption = BitmapCacheOption.OnLoad;
+                  bi.StreamSource = new MemoryStream(bytes);
+                  bi.EndInit();
+                  bi.Freeze();
+                  return bi;
+              }
+
+              static string Rand(int n)
+              {
+                  const string chars = "abcdefghjkmnpqrstuvwxyz23456789";
+                  var sb = new System.Text.StringBuilder();
+                  for (int i = 0; i < n; i++)
+                      sb.Append(chars[System.Security.Cryptography.RandomNumberGenerator.GetInt32(chars.Length)]);
+                  return sb.ToString();
+              }
+
+              static string FirstLine(string s)
+              {
+                  foreach (var l in (s ?? "").Split('\n'))
+                  {
+                      string t = l.Trim();
+                      if (t.Length > 0) return t;
+                  }
+                  return "";
+              }
+
+              static string Extract()
+              {
+                  string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "DrAhmadScreenShare");
+                  var asm = Assembly.GetExecutingAssembly();
+                  long size;
+                  using (var probe = asm.GetManifestResourceStream("scrcpy"))
+                      size = probe.Length;
+                  string marker = System.IO.Path.Combine(dir, "ready_" + size + ".txt");
+                  if (!File.Exists(marker))
+                  {
+                      try { Directory.Delete(dir, true); } catch { }
+                      Directory.CreateDirectory(dir);
+                      using (var s = asm.GetManifestResourceStream("scrcpy"))
+                      using (var z = new ZipArchive(s, ZipArchiveMode.Read))
+                      {
+                          z.ExtractToDirectory(dir);
+                      }
+                      File.WriteAllText(marker, "ok");
+                  }
+                  return dir;
+              }
+
+              string Find(string name)
+              {
+                  string f = Directory.GetFiles(workDir, name, SearchOption.AllDirectories).FirstOrDefault();
+                  if (f == null) throw new Exception(name + " not found inside the package.");
+                  return f;
+              }
+
+              static void RunNetsh(string args)
+              {
+                  try
+                  {
+                      var psi = new ProcessStartInfo("netsh", args) { CreateNoWindow = true, UseShellExecute = false };
+                      using (var p = Process.Start(psi))
+                      {
+                          if (p != null) p.WaitForExit(6000);
+                      }
+                  }
+                  catch { }
+              }
+
+              void OpenFirewall()
+              {
+                  RunNetsh("advfirewall firewall delete rule name=\"DrAhmad ADB\"");
+                  RunNetsh("advfirewall firewall add rule name=\"DrAhmad ADB\" dir=in action=allow program=\"" + adbExe + "\" enable=yes profile=any");
+                  RunNetsh("advfirewall firewall delete rule name=\"DrAhmad mDNS\"");
+                  RunNetsh("advfirewall firewall add rule name=\"DrAhmad mDNS\" dir=in action=allow protocol=UDP localport=5353 enable=yes profile=any");
+              }
+
+              static ProcessStartInfo Psi(string exe, string args)
+              {
+                  var psi = new ProcessStartInfo(exe, args)
+                  {
+                      UseShellExecute = false,
+                      CreateNoWindow = true,
+                      WorkingDirectory = System.IO.Path.GetDirectoryName(exe)
+                  };
+                  psi.Environment["ADB_MDNS_OPENSCREEN"] = "1";
+                  return psi;
+              }
+
+              string Adb(string args, int timeoutMs)
+              {
+                  var psi = Psi(adbExe, args);
+                  psi.RedirectStandardOutput = true;
+                  psi.RedirectStandardError = true;
+                  using (var p = Process.Start(psi))
+                  {
+                      var so = p.StandardOutput.ReadToEndAsync();
+                      var se = p.StandardError.ReadToEndAsync();
+                      if (!p.WaitForExit(timeoutMs))
+                      {
+                          try { p.Kill(true); } catch { }
+                          return "";
+                      }
+                      return so.Result + "\n" + se.Result;
+                  }
+              }
+
+              void Flow()
+              {
+                  try
+                  {
+                      SetStatus("Preparing tools (first run takes a few seconds)...");
+                      workDir = Extract();
+                      adbExe = Find("adb.exe");
+                      scrcpyExe = Find("scrcpy.exe");
+                      OpenFirewall();
+
+                      using (var sp = Process.Start(Psi(adbExe, "start-server")))
+                      {
+                          if (sp != null) sp.WaitForExit(20000);
+                      }
+
+                      while (true)
+                      {
+                          Session();
+                      }
+                  }
+                  catch (Exception ex)
+                  {
+                      SetStatus("Error: " + ex.Message);
+                  }
+              }
+
+              void Session()
+              {
+                  string name = "studio-" + Rand(10);
+                  string pass = Rand(12);
+                  ShowQr("WIFI:T:ADB;S:" + name + ";P:" + pass + ";;");
+                  SetStatus("Waiting for your phone to scan the QR...");
+
+                  string pairHost = null;
+                  DateTime until = DateTime.Now.AddMinutes(8);
+                  while (DateTime.Now < until && pairHost == null)
+                  {
+                      string o = Adb("mdns services", 8000);
+                      foreach (var line in o.Split('\n'))
+                      {
+                          if (!line.Contains("_adb-tls-pairing")) continue;
+                          var parts = line.Split(new[] { '\t', ' ', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+                          if (parts.Length < 3) continue;
+                          if (!parts[0].Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+                          pairHost = parts[parts.Length - 1];
+                          break;
+                      }
+                      if (pairHost == null) Thread.Sleep(1500);
+                  }
+                  if (pairHost == null) return;
+
+                  SetStatus("Pairing...");
+                  string po = Adb("pair " + pairHost + " " + pass, 20000);
+                  if (!po.Contains("Successfully paired"))
+                  {
+                      SetStatus("Pairing failed: " + FirstLine(po));
+                      Thread.Sleep(3000);
+                      return;
+                  }
+
+                  int colon = pairHost.LastIndexOf(':');
+                  string ip = colon > 0 ? pairHost.Substring(0, colon) : pairHost;
+
+                  SetStatus("Paired! Connecting...");
+                  string dev = null;
+                  DateTime until2 = DateTime.Now.AddSeconds(60);
+                  while (DateTime.Now < until2 && dev == null)
+                  {
+                      string o = Adb("mdns services", 8000);
+                      foreach (var line in o.Split('\n'))
+                      {
+                          if (!line.Contains("_adb-tls-connect")) continue;
+                          var parts = line.Split(new[] { '\t', ' ', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+                          if (parts.Length < 3) continue;
+                          string hp = parts[parts.Length - 1];
+                          if (!hp.StartsWith(ip + ":")) continue;
+                          string co = Adb("connect " + hp, 15000);
+                          if (co.Contains("connected to") && !co.Contains("failed"))
+                          {
+                              dev = hp;
+                              break;
+                          }
+                      }
+                      if (dev == null) Thread.Sleep(1500);
+                  }
+                  if (dev == null)
+                  {
+                      SetStatus("Could not connect after pairing. Make sure Wireless debugging is ON. New QR coming...");
+                      Thread.Sleep(3000);
+                      return;
+                  }
+
+                  SetStatus("Connected! Your phone screen is in the scrcpy window.");
+                  var psi = Psi(scrcpyExe, "-s " + dev + " --window-title \"Screen Share - Dr.ahmad\"");
+                  psi.Environment["ADB"] = adbExe;
+                  using (var p = Process.Start(psi))
+                  {
+                      if (p != null) p.WaitForExit();
+                  }
+
+                  Adb("disconnect " + dev, 8000);
+                  SetStatus("Disconnected. Scan the new QR to start again.");
+                  Thread.Sleep(1000);
+              }
+          }
+          EOF
+
+      - name: Publish
+        run: dotnet publish noapp/ScreenShareNoApp.csproj -c Release -r win-x64 -o out
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: screenshare-noapp-${{ github.run_number }}
+          files: out/ScreenShareNoApp.exe
