@@ -1,0 +1,167 @@
+name: Build Dr.Ahmad MatchCut Website
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/matchcut.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create website
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p site
+          cat > site/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <meta name="theme-color" content="#11111b">
+            <title>Dr.Ahmad MatchCut</title>
+            <style>
+              :root{color-scheme:dark;--bg:#0d0e16;--panel:#171927;--line:#2b3045;--muted:#9da4bb;--accent:#9b8cff;--accent2:#4de1c1}
+              *{box-sizing:border-box}body{margin:0;min-height:100vh;color:#f5f5ff;font-family:Inter,ui-sans-serif,system-ui,Arial,sans-serif;background:radial-gradient(circle at 12% 8%,#34305e 0,transparent 32%),radial-gradient(circle at 88% 90%,#164b4b 0,transparent 30%),#0d0e16;background-size:140% 140%;animation:bgmove 18s ease-in-out infinite alternate}
+              @keyframes bgmove{to{background-position:100% 80%,0 20%}}@keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}@keyframes pulse{50%{box-shadow:0 0 0 9px #9b8cff18,0 0 34px #9b8cff55}}
+              header{display:flex;align-items:center;justify-content:space-between;padding:20px clamp(16px,4vw,54px);border-bottom:1px solid #ffffff14;backdrop-filter:blur(14px);position:sticky;top:0;background:#0d0e16bb;z-index:5}
+              .brand{display:flex;align-items:center;gap:12px;font-weight:850;letter-spacing:.2px}.logo{width:42px;height:42px;border-radius:14px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;color:#111;font-size:20px;animation:pulse 3s infinite}
+              .brand small{display:block;color:var(--muted);font-size:11px;font-weight:500;letter-spacing:1.8px}.toplink{color:#dcd8ff;text-decoration:none;border:1px solid var(--line);padding:10px 14px;border-radius:12px;font-size:13px}
+              main{width:min(1180px,94vw);margin:38px auto 70px;animation:rise .7s both}.hero{text-align:center;margin:0 auto 30px;max-width:760px}.eyebrow{color:var(--accent2);font-size:11px;font-weight:800;letter-spacing:3px}.hero h1{font-size:clamp(32px,6vw,58px);line-height:1.02;margin:13px 0;background:linear-gradient(90deg,#fff,#c5bcff 55%,#8ef5df);color:transparent;background-clip:text}.hero p{color:var(--muted);line-height:1.7;margin:0}
+              .layout{display:grid;grid-template-columns:minmax(280px,370px) 1fr;gap:18px;align-items:start}.panel{background:#171927e8;border:1px solid var(--line);border-radius:20px;padding:20px;box-shadow:0 18px 55px #0003}.panel h2{font-size:15px;margin:0 0 18px}.field{margin:14px 0}.field label{display:block;font-size:12px;color:#c6c9d8;margin-bottom:8px}.field input,.field select,.field textarea{width:100%;border:1px solid var(--line);background:#0e101b;color:#fff;border-radius:11px;padding:12px;font:inherit;outline:none}.field textarea{min-height:94px;resize:vertical}.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent)}
+              .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.range{display:flex;align-items:center;gap:10px}.range input{padding:0;accent-color:var(--accent)}.range output{color:var(--accent2);font-size:12px;min-width:36px}
+              button{border:0;border-radius:12px;padding:12px 15px;font-weight:750;cursor:pointer;transition:transform .18s,filter .18s,box-shadow .18s}button:hover{transform:translateY(-2px) scale(1.02);filter:brightness(1.1)}button:active{transform:scale(.98)}.primary{background:linear-gradient(110deg,var(--accent),#6cddc7);color:#10111a;width:100%;box-shadow:0 8px 25px #8d82ff30}.secondary{background:#252a3d;color:#f3f2ff;border:1px solid var(--line)}.actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:16px}
+              .preview-panel{padding:14px}.preview-head{display:flex;justify-content:space-between;align-items:center;padding:5px 5px 14px;color:#c9cce0;font-size:12px}.live{color:var(--accent2);font-size:11px}.stage{min-height:440px;display:grid;place-items:center;background:repeating-linear-gradient(45deg,#ffffff05 0 1px,transparent 1px 12px),#090a11;border:1px solid var(--line);border-radius:15px;padding:18px;overflow:hidden}.paper{width:min(100%,560px);aspect-ratio:16/9;background:#e8e3d5;color:#171717;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:8%;text-align:center;box-shadow:0 15px 50px #0008;position:relative;overflow:hidden}.paper:before{content:"THE DAILY EDITION  •  SPECIAL REPORT";position:absolute;top:12px;left:0;right:0;font:700 9px Georgia;letter-spacing:2px;border-bottom:1px solid #222;padding-bottom:8px;margin:0 7%}.paper:after{content:"";position:absolute;bottom:12px;left:7%;right:7%;border-top:1px solid #222}.paper .kicker{font:italic 12px Georgia;margin-bottom:12px}.paper .word{font-family:Georgia,serif;font-weight:900;font-size:clamp(28px,6vw,68px);line-height:.96;letter-spacing:-2px;text-transform:uppercase;overflow-wrap:anywhere}.paper .sub{font:11px Georgia;margin-top:14px;max-width:85%}
+              .status{font-size:12px;color:var(--muted);min-height:18px;margin-top:12px}.progress{height:5px;background:#2a2d40;border-radius:9px;overflow:hidden;margin-top:10px;display:none}.progress span{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+              footer{text-align:center;color:#8d93aa;font-size:12px;padding:25px 10px;border-top:1px solid #ffffff12}footer a{color:#c9c1ff;text-decoration:none}footer .heart{color:#ff7b9c}
+              @media(max-width:850px){.layout{grid-template-columns:1fr}.stage{min-height:300px}.preview-panel{order:-1}header{padding:14px 4vw}main{margin-top:25px}}@media(max-width:420px){.panel{padding:15px}.stage{min-height:240px}.grid2{gap:7px}}
+            </style>
+          </head>
+          <body>
+            <header><div class="brand"><div class="logo">MC</div><div>Dr.Ahmad MatchCut<small>CREATIVE TEXT VIDEO STUDIO</small></div></div><a class="toplink" href="https://discord.gg/ll4" target="_blank" rel="noopener">Discord Community ↗</a></header>
+            <main>
+              <section class="hero"><div class="eyebrow">MAKE WORDS MOVE</div><h1>Turn your words into a visual story.</h1><p>Create a newspaper-inspired text match cut, preview the animation, and record it as a WebM video directly in your browser.</p></section>
+              <section class="layout">
+                <div class="panel">
+                  <h2>01 / Your story</h2>
+                  <div class="field"><label for="story">Text to animate</label><textarea id="story">BREAKING NEWS THE FUTURE IS IN YOUR HANDS</textarea></div>
+                  <div class="field"><label for="style">Visual style</label><select id="style"><option value="newspaper">Classic Newspaper</option><option value="magazine">Modern Magazine</option><option value="dark">Dark Editorial</option><option value="terminal">Digital Terminal</option></select></div>
+                  <div class="grid2">
+                    <div class="field"><label for="ratio">Video ratio</label><select id="ratio"><option value="16/9">16:9 Landscape</option><option value="9/16">9:16 Portrait</option><option value="1/1">1:1 Square</option></select></div>
+                    <div class="field"><label for="duration">Seconds / word</label><select id="duration"><option value="0.8">0.8 sec</option><option value="1.2" selected>1.2 sec</option><option value="1.6">1.6 sec</option><option value="2">2 sec</option></select></div>
+                  </div>
+                  <div class="field"><label for="size">Text size</label><div class="range"><input id="size" type="range" min="24" max="90" value="62"><output id="sizeOut">62</output></div></div>
+                  <div class="field"><label for="color">Accent color</label><input id="color" type="color" value="#9b8cff" style="height:44px;padding:5px"></div>
+                  <button class="primary" id="play">▶ Play Preview</button>
+                  <div class="actions"><button class="secondary" id="next">Next Word</button><button class="secondary" id="reset">Reset</button></div>
+                  <button class="primary" id="export" style="margin-top:10px">Export WebM Video</button>
+                  <div class="progress" id="progress"><span id="bar"></span></div><div class="status" id="status" role="status">Ready. Enter your text and play the preview.</div>
+                </div>
+                <div class="panel preview-panel">
+                  <div class="preview-head"><span>02 / LIVE PREVIEW</span><span class="live">● LOCAL PREVIEW</span></div>
+                  <div class="stage"><div class="paper" id="paper"><div class="kicker">A NEW STORY BEGINS</div><div class="word" id="word">BREAKING</div><div class="sub" id="sub">A visual story, one word at a time.</div></div></div>
+                  <div class="preview-head"><span id="counter">WORD 1 / 9</span><span>16:9 CANVAS</span></div>
+                </div>
+              </section>
+            </main>
+            <footer>Made with <span class="heart">♥</span> by <strong>Dr.ahmad</strong> &nbsp;·&nbsp; <a href="https://discord.gg/ll4" target="_blank" rel="noopener">discord.gg/ll4</a></footer>
+            <script>
+            (() => {
+              const $ = id => document.getElementById(id);
+              const story = $('story'), paper = $('paper'), word = $('word'), sub = $('sub'), status = $('status');
+              let words = [], index = 0, timer = null, recording = false;
+              const getWords = () => story.value.trim().split(/\s+/).filter(Boolean).slice(0, 80);
+              const setStatus = message => status.textContent = message;
+              function applyStyle() {
+                const style = $('style').value, accent = $('color').value;
+                paper.style.aspectRatio = $('ratio').value;
+                word.style.fontSize = `clamp(24px, ${$('size').value}%, 90px)`;
+                if(style === 'dark'){paper.style.background='#171927';paper.style.color='#f7f4ff';paper.style.fontFamily='Arial,sans-serif';}
+                else if(style === 'terminal'){paper.style.background='#07150f';paper.style.color='#6dffad';paper.style.fontFamily='monospace';}
+                else if(style === 'magazine'){paper.style.background='#f7d7d0';paper.style.color='#251321';paper.style.fontFamily='Arial,sans-serif';}
+                else{paper.style.background='#e8e3d5';paper.style.color='#171717';paper.style.fontFamily='Georgia,serif';}
+                paper.style.outline = `3px solid ${accent}22`;
+              }
+              function render() {
+                words = getWords(); if(!words.length){setStatus('Please enter at least one word.');return;}
+                index = Math.max(0, Math.min(index, words.length-1));
+                word.textContent = words[index].toUpperCase();
+                sub.textContent = words.slice(Math.max(0,index-3),Math.min(words.length,index+4)).join(' ');
+                $('counter').textContent = `WORD ${index+1} / ${words.length}`;
+                applyStyle();
+              }
+              function stop(){if(timer){clearInterval(timer);timer=null;}}
+              function play(){stop();words=getWords();if(!words.length){setStatus('Please enter text before previewing.');return;}index=0;render();timer=setInterval(()=>{index++;if(index>=words.length){stop();index=words.length-1;setStatus('Preview finished.');}render();},Number($('duration').value)*1000);setStatus('Playing preview...');}
+              $('play').addEventListener('click',play);
+              $('next').addEventListener('click',()=>{stop();words=getWords();index=(index+1)%Math.max(words.length,1);render();});
+              $('reset').addEventListener('click',()=>{stop();index=0;render();setStatus('Preview reset.');});
+              ['story','style','ratio','duration','color','size'].forEach(id=>$(id).addEventListener('input',()=>{if(id==='size')$('sizeOut').textContent=$('size').value;stop();render();}));
+              function drawFrame(ctx,w,h,i,total,all) {
+                const style=$('style').value, accent=$('color').value;
+                const bg=style==='dark'?'#171927':style==='terminal'?'#07150f':style==='magazine'?'#f7d7d0':'#e8e3d5';
+                const fg=style==='dark'?'#f7f4ff':style==='terminal'?'#6dffad':style==='magazine'?'#251321':'#171717';
+                ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);ctx.fillStyle=fg;ctx.textAlign='center';ctx.textBaseline='middle';
+                ctx.globalAlpha=.7;ctx.font=`bold ${Math.max(14,w*.018)}px Georgia`;ctx.fillText('THE DAILY EDITION  •  SPECIAL REPORT',w/2,h*.12);ctx.globalAlpha=1;
+                ctx.strokeStyle=fg;ctx.lineWidth=Math.max(1,w*.0015);ctx.beginPath();ctx.moveTo(w*.08,h*.2);ctx.lineTo(w*.92,h*.2);ctx.stroke();
+                const text=(all[i]||'').toUpperCase(), max=Math.floor(w*.78);
+                let font=Math.min(Number($('size').value)/100*w*.75,h*.28);font=Math.max(22,font);
+                ctx.font=`900 ${font}px ${style==='terminal'?'monospace':style==='dark'||style==='magazine'?'Arial':'Georgia'}`;
+                while(ctx.measureText(text).width>max&&font>16){font-=2;ctx.font=`900 ${font}px ${style==='terminal'?'monospace':style==='dark'||style==='magazine'?'Arial':'Georgia'}`;}
+                ctx.fillStyle=fg;ctx.fillText(text,w/2,h*.52);
+                ctx.fillStyle=accent;ctx.fillRect(w*.38,h*.72,w*.24,Math.max(3,h*.006));
+                ctx.fillStyle=fg;ctx.globalAlpha=.7;ctx.font=`${Math.max(12,w*.018)}px Georgia`;ctx.fillText(all.slice(Math.max(0,i-2),Math.min(total,i+3)).join(' '),w/2,h*.82);ctx.globalAlpha=1;
+                ctx.font=`bold ${Math.max(10,w*.014)}px Arial`;ctx.fillText(`${String(i+1).padStart(2,'0')} / ${String(total).padStart(2,'0')}`,w/2,h*.92);
+              }
+              async function exportVideo(){
+                words=getWords();if(!words.length){setStatus('Please enter text before exporting.');return;}
+                const canvas=document.createElement('canvas'), ratio=$('ratio').value.split('/').map(Number), base=900;
+                if(ratio[0]>=ratio[1]){canvas.width=base;canvas.height=Math.round(base*ratio[1]/ratio[0]);}
+                else{canvas.height=base;canvas.width=Math.round(base*ratio[0]/ratio[1]);}
+                const ctx=canvas.getContext('2d');if(!ctx){setStatus('Canvas is not supported in this browser.');return;}
+                if(!window.MediaRecorder||!canvas.captureStream){setStatus('Video export is not supported by this browser. Try a recent desktop Chrome or Edge.');return;}
+                const stream=canvas.captureStream(30);let mime='video/webm;codecs=vp9';if(!MediaRecorder.isTypeSupported(mime))mime='video/webm';
+                let recorder;try{recorder=new MediaRecorder(stream,{mimeType:mime});}catch(e){setStatus('Could not start video recording: '+e.message);return;}
+                const chunks=[];recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data);};
+                recorder.onerror=e=>setStatus('Recording error: '+(e.error?.message||'unknown error'));
+                const done=new Promise(resolve=>recorder.onstop=resolve);
+                const seconds=Number($('duration').value), totalMs=words.length*seconds*1000, start=performance.now();
+                $('progress').style.display='block';$('bar').style.width='0%';$('export').disabled=true;setStatus('Rendering video... keep this tab open.');
+                recorder.start();
+                await new Promise(resolve=>{
+                  const frame=now=>{
+                    const elapsed=now-start, i=Math.min(words.length-1,Math.floor(elapsed/(seconds*1000)));
+                    drawFrame(ctx,canvas.width,canvas.height,i,words.length,words);
+                    $('bar').style.width=Math.min(100,elapsed/totalMs*100)+'%';
+                    if(elapsed<totalMs)requestAnimationFrame(frame);else resolve();
+                  };requestAnimationFrame(frame);
+                });
+                recorder.stop();await done;stream.getTracks().forEach(t=>t.stop());
+                const blob=new Blob(chunks,{type:'video/webm'}), url=URL.createObjectURL(blob), a=document.createElement('a');
+                a.href=url;a.download='dr-ahmad-matchcut.webm';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+                $('bar').style.width='100%';$('export').disabled=false;setStatus(`Export complete. ${(blob.size/1024/1024).toFixed(2)} MB WebM video downloaded.`);
+              }
+              $('export').addEventListener('click',()=>exportVideo().catch(e=>{ $('export').disabled=false;setStatus('Export failed: '+e.message);}));
+              render();
+            })();
+            </script>
+          </body>
+          </html>
+          EOF
+          cd site
+          zip -9 -r ../DrAhmad-MatchCut-Website.zip index.html
+          cd ..
+          test -s DrAhmad-MatchCut-Website.zip
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Dr.Ahmad MatchCut v1.0.${{ github.run_number }}
+          generate_release_notes: true
+          files: DrAhmad-MatchCut-Website.zip
