@@ -4,9 +4,7 @@ name: Build Dr.Ahmad Digital Forensics
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
-  release:
-    types: [published]
+    branches: [ main, master ]
 
 permissions:
   contents: write
@@ -16,7 +14,7 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout repository
+      - name: Download repository
         uses: actions/checkout@v4
 
       - name: Setup .NET
@@ -24,58 +22,49 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Extract project
+      - name: Extract project ZIP
         shell: pwsh
         run: |
-          $zip = Get-ChildItem -Path "." -Filter "DrAhmad-Digital-Forensics-Project.zip" -Recurse | Select-Object -First 1
+          $zip = Get-ChildItem -Recurse -Filter "DrAhmad-Digital-Forensics-Project.zip" | Select-Object -First 1
+          if (-not $zip) { throw "Project ZIP not found" }
+          Expand-Archive $zip.FullName "$env:GITHUB_WORKSPACE/extracted" -Force
 
-          if (-not $zip) {
-            throw "Project ZIP not found!"
-          }
-
-          Expand-Archive -Path $zip.FullName -DestinationPath "extracted" -Force
-
-          $project = Get-ChildItem -Path "extracted" -Filter "*.csproj" -Recurse | Select-Object -First 1
-
-          if (-not $project) {
-            throw "No C# project (.csproj) found inside ZIP!"
-          }
-
+      - name: Locate project
+        shell: pwsh
+        run: |
+          $project = Get-ChildItem "$env:GITHUB_WORKSPACE/extracted" -Recurse -Filter "*.csproj" | Select-Object -First 1
+          if (-not $project) { throw "C# project not found" }
           "PROJECT_FILE=$($project.FullName)" >> $env:GITHUB_ENV
+          "PROJECT_DIR=$($project.Directory.FullName)" >> $env:GITHUB_ENV
 
-      - name: Restore dependencies
+      - name: Add missing System.IO imports
+        shell: pwsh
+        run: |
+          $files = @(
+            "Services/DatabaseService.cs",
+            "Services/ReportService.cs",
+            "Services/MetadataService.cs",
+            "ViewModels/MainViewModel.cs",
+            "MainWindow.xaml.cs"
+          )
+          foreach ($file in $files) {
+            $path = Join-Path $env:PROJECT_DIR $file
+            if (Test-Path $path) {
+              $content = Get-Content $path -Raw
+              if ($content -notmatch 'using System\.IO;') {
+                Set-Content $path ("using System.IO;`r`n" + $content)
+              }
+            }
+          }
+
+      - name: Restore
         run: dotnet restore "$env:PROJECT_FILE"
 
-      - name: Build application
-        run: dotnet build "$env:PROJECT_FILE" -c Release --no-restore
+      - name: Build EXE
+        run: dotnet publish "$env:PROJECT_FILE" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o "$env:GITHUB_WORKSPACE/publish"
 
-      - name: Publish Windows EXE
-        run: >
-          dotnet publish "$env:PROJECT_FILE"
-          -c Release
-          -r win-x64
-          --self-contained true
-          -p:PublishSingleFile=true
-          -p:IncludeNativeLibrariesForSelfExtract=true
-          -o publish
-
-      - name: Create ZIP
-        shell: pwsh
-        run: |
-          Compress-Archive -Path "publish/*" -DestinationPath "DrAhmad-Digital-Forensics-Windows.zip" -Force
-
-      - name: Upload Artifacts
+      - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
-          name: DrAhmad-Digital-Forensics
-          path: |
-            publish/
-            DrAhmad-Digital-Forensics-Windows.zip
-
-      - name: Upload Release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            publish/*.exe
-            DrAhmad-Digital-Forensics-Windows.zip
+          name: DrAhmad-Digital-Forensics-Windows
+          path: publish/
