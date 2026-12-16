@@ -4,9 +4,7 @@ name: Build Dr.Ahmad Digital Forensics
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   release:
     types: [published]
 
@@ -26,16 +24,34 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Restore
-        run: dotnet restore DrAhmadDigitalForensics.sln
+      - name: Extract project
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path "." -Filter "DrAhmad-Digital-Forensics-Project.zip" -Recurse | Select-Object -First 1
 
-      - name: Build
-        run: dotnet build DrAhmadDigitalForensics.sln -c Release --no-restore
+          if (-not $zip) {
+            throw "Project ZIP not found!"
+          }
 
-      - name: Publish EXE
+          Expand-Archive -Path $zip.FullName -DestinationPath "extracted" -Force
+
+          $project = Get-ChildItem -Path "extracted" -Filter "*.csproj" -Recurse | Select-Object -First 1
+
+          if (-not $project) {
+            throw "No C# project (.csproj) found inside ZIP!"
+          }
+
+          "PROJECT_FILE=$($project.FullName)" >> $env:GITHUB_ENV
+
+      - name: Restore dependencies
+        run: dotnet restore "$env:PROJECT_FILE"
+
+      - name: Build application
+        run: dotnet build "$env:PROJECT_FILE" -c Release --no-restore
+
+      - name: Publish Windows EXE
         run: >
-          dotnet publish
-          src/DrAhmadDigitalForensics/DrAhmadDigitalForensics.csproj
+          dotnet publish "$env:PROJECT_FILE"
           -c Release
           -r win-x64
           --self-contained true
@@ -43,26 +59,23 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true
           -o publish
 
-      - name: Create ZIP files
+      - name: Create ZIP
         shell: pwsh
         run: |
           Compress-Archive -Path "publish/*" -DestinationPath "DrAhmad-Digital-Forensics-Windows.zip" -Force
-          Compress-Archive -Path "src/*", "DrAhmadDigitalForensics.sln", "README.md", ".github" -DestinationPath "DrAhmad-Digital-Forensics-Source.zip" -Force
 
-      - name: Upload build artifacts
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: DrAhmad-Digital-Forensics
           path: |
             publish/
             DrAhmad-Digital-Forensics-Windows.zip
-            DrAhmad-Digital-Forensics-Source.zip
 
-      - name: Upload to GitHub Release
+      - name: Upload Release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           files: |
             publish/*.exe
             DrAhmad-Digital-Forensics-Windows.zip
-            DrAhmad-Digital-Forensics-Source.zip
