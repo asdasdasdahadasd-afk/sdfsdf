@@ -1,12 +1,14 @@
 
-name: Build Dr.Ahmad Mason Warrior
+name: Build Dr.Ahmad Digital Forensics
 
 on:
   workflow_dispatch:
   push:
-    paths:
-      - "**.rar"
-      - ".github/workflows/build.yml"
+    branches:
+      - main
+      - master
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -16,134 +18,51 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Install 7-Zip
-        shell: pwsh
-        run: |
-          choco install 7zip -y --no-progress
-
-          $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe"
-
-          if (!(Test-Path $sevenZip)) {
-            throw "7-Zip installation failed."
-          }
-
-          "SEVEN_ZIP=$sevenZip" | Out-File `
-            -FilePath $env:GITHUB_ENV -Append
-
-      - name: Extract RAR Project
-        shell: pwsh
-        run: |
-          $archives = Get-ChildItem `
-            -Path $env:GITHUB_WORKSPACE `
-            -Filter "*.rar" `
-            -File `
-            -Recurse
-
-          if ($archives.Count -eq 0) {
-            throw "No RAR archive found in repository."
-          }
-
-          if ($archives.Count -gt 1) {
-            throw "Please upload only one RAR project archive."
-          }
-
-          $extractPath = "$env:RUNNER_TEMP\DrAhmadSource"
-
-          New-Item -ItemType Directory `
-            -Path $extractPath -Force | Out-Null
-
-          & $env:SEVEN_ZIP x `
-            $archives[0].FullName `
-            "-o$extractPath" `
-            -y
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "RAR extraction failed. Check that the archive is valid and not password-protected."
-          }
-
-          $projects = Get-ChildItem `
-            -Path $extractPath `
-            -Filter "DrAhmadDesktopApp.csproj" `
-            -File `
-            -Recurse
-
-          if ($projects.Count -ne 1) {
-            throw "Could not find exactly one DrAhmadDesktopApp.csproj."
-          }
-
-          $projectDir = $projects[0].Directory.FullName
-          $sourceRoot = Split-Path `
-            (Split-Path $projectDir -Parent) -Parent
-
-          if (!(Test-Path "$sourceRoot/site/index.html")) {
-            throw "The site/index.html file is missing from the RAR archive."
-          }
-
-          "PROJECT_FILE=$($projects[0].FullName)" |
-            Out-File $env:GITHUB_ENV -Append
-
-          "SOURCE_ROOT=$sourceRoot" |
-            Out-File $env:GITHUB_ENV -Append
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: 8.0.x
 
-      - name: Build Windows EXE
+      - name: Restore
+        run: dotnet restore DrAhmadDigitalForensics.sln
+
+      - name: Build
+        run: dotnet build DrAhmadDigitalForensics.sln -c Release --no-restore
+
+      - name: Publish EXE
+        run: >
+          dotnet publish
+          src/DrAhmadDigitalForensics/DrAhmadDigitalForensics.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -o publish
+
+      - name: Create ZIP files
         shell: pwsh
         run: |
-          dotnet publish "$env:PROJECT_FILE" `
-            -c Release `
-            -r win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -o publish
+          Compress-Archive -Path "publish/*" -DestinationPath "DrAhmad-Digital-Forensics-Windows.zip" -Force
+          Compress-Archive -Path "src/*", "DrAhmadDigitalForensics.sln", "README.md", ".github" -DestinationPath "DrAhmad-Digital-Forensics-Source.zip" -Force
 
-          if ($LASTEXITCODE -ne 0) {
-            throw "EXE build failed."
-          }
-
-          if (!(Test-Path "publish/DrAhmadDesktopApp.exe")) {
-            throw "EXE file was not generated."
-          }
-
-      - name: Copy Website Files
-        shell: pwsh
-        run: |
-          Copy-Item `
-            "$env:SOURCE_ROOT/site" `
-            "publish/site" `
-            -Recurse -Force
-
-          if (!(Test-Path "publish/site/index.html")) {
-            throw "Website files were not copied."
-          }
-
-      - name: Package Application
-        shell: pwsh
-        run: |
-          Compress-Archive `
-            -Path "publish/*" `
-            -DestinationPath "DrAhmad-MasonWarrior-Windows.zip" `
-            -Force
-
-      - name: Upload Build Artifact
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: DrAhmad-MasonWarrior-Windows
-          path: DrAhmad-MasonWarrior-Windows.zip
-          if-no-files-found: error
+          name: DrAhmad-Digital-Forensics
+          path: |
+            publish/
+            DrAhmad-Digital-Forensics-Windows.zip
+            DrAhmad-Digital-Forensics-Source.zip
 
-      - name: Publish Release
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload to GitHub Release
+        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: dr-ahmad-${{ github.run_number }}
-          name: Dr.Ahmad Mason Warrior
-          files: DrAhmad-MasonWarrior-Windows.zip
-          generate_release_notes: true
+          files: |
+            publish/*.exe
+            DrAhmad-Digital-Forensics-Windows.zip
+            DrAhmad-Digital-Forensics-Source.zip
