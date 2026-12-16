@@ -1,5 +1,5 @@
 
-name: Dr.Ahmad Website to EXE
+name: Dr.Ahmad Website to EXE Builder
 
 on:
   workflow_dispatch:
@@ -20,19 +20,21 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Create application
+      - name: Generate application source
         shell: pwsh
         run: |
-          dotnet new winforms -n DrAhmadWebsiteToExe -f net8.0
-          cd DrAhmadWebsiteToExe
+          dotnet new winforms -n DrAhmadWebsiteBuilder -f net8.0
+          cd DrAhmadWebsiteBuilder
+
           dotnet add package Microsoft.Web.WebView2
 
           @'
           using System;
           using System.IO;
+          using System.Text;
           using System.Windows.Forms;
 
-          namespace DrAhmadWebsiteToExe;
+          namespace DrAhmadWebsiteBuilder;
 
           internal static class Program
           {
@@ -41,25 +43,100 @@ jobs:
               {
                   ApplicationConfiguration.Initialize();
 
-                  string exe = Application.ExecutablePath;
-                  string config = Path.ChangeExtension(exe, ".url");
-
-                  if (File.Exists(config))
+                  if (EmbeddedSite.TryRead(
+                      Application.ExecutablePath,
+                      out Uri? website))
                   {
-                      string url = File.ReadAllText(config).Trim();
-
-                      if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) &&
-                          (uri.Scheme == "http" || uri.Scheme == "https"))
-                      {
-                          Application.Run(new SiteForm(uri));
-                          return;
-                      }
-
-                      MessageBox.Show("The website configuration is invalid.");
-                      return;
+                      Application.Run(new SiteForm(website!));
                   }
+                  else
+                  {
+                      Application.Run(new MainForm());
+                  }
+              }
+          }
 
-                  Application.Run(new MainForm());
+          internal static class EmbeddedSite
+          {
+              private static readonly byte[] Marker =
+                  Encoding.ASCII.GetBytes("DRAHMADWEBSITE01");
+
+              public static bool TryRead(string file, out Uri? website)
+              {
+                  website = null;
+
+                  try
+                  {
+                      using var stream = new FileStream(
+                          file, FileMode.Open, FileAccess.Read,
+                          FileShare.ReadWrite | FileShare.Delete);
+
+                      if (stream.Length < 24)
+                          return false;
+
+                      stream.Seek(-24, SeekOrigin.End);
+
+                      using var reader = new BinaryReader(stream);
+
+                      long length = reader.ReadInt64();
+                      byte[] marker = reader.ReadBytes(16);
+
+                      if (marker.Length != 16 ||
+                          !marker.AsSpan().SequenceEqual(Marker))
+                          return false;
+
+                      if (length < 1 || length > 8192 ||
+                          length > stream.Length - 24)
+                          return false;
+
+                      stream.Seek(-24 - length, SeekOrigin.End);
+
+                      byte[] data = reader.ReadBytes((int)length);
+
+                      if (data.Length != length)
+                          return false;
+
+                      string text = Encoding.UTF8.GetString(data);
+
+                      if (!Uri.TryCreate(
+                          text, UriKind.Absolute, out Uri? parsed))
+                          return false;
+
+                      if (parsed.Scheme != "http" &&
+                          parsed.Scheme != "https")
+                          return false;
+
+                      website = parsed;
+                      return true;
+                  }
+                  catch
+                  {
+                      return false;
+                  }
+              }
+
+              public static void CreateExe(
+                  string sourceExe,
+                  string outputExe,
+                  Uri website)
+              {
+                  byte[] url = Encoding.UTF8.GetBytes(
+                      website.AbsoluteUri);
+
+                  if (url.Length > 8192)
+                      throw new InvalidOperationException("URL is too long.");
+
+                  File.Copy(sourceExe, outputExe, true);
+
+                  using var stream = new FileStream(
+                      outputExe, FileMode.Append,
+                      FileAccess.Write, FileShare.None);
+
+                  using var writer = new BinaryWriter(stream);
+
+                  writer.Write(url);
+                  writer.Write((long)url.Length);
+                  writer.Write(Marker);
               }
           }
           '@ | Set-Content Program.cs -Encoding UTF8
@@ -70,95 +147,102 @@ jobs:
           using System.Drawing;
           using System.Windows.Forms;
 
-          namespace DrAhmadWebsiteToExe;
+          namespace DrAhmadWebsiteBuilder;
 
           public class MainForm : Form
           {
-              TextBox urlBox = new();
-              TextBox nameBox = new();
-              Label status = new();
+              private readonly TextBox urlBox = new();
+              private readonly TextBox nameBox = new();
+              private readonly Label status = new();
+              private readonly Button buildButton = new();
 
               public MainForm()
               {
                   Text = "Dr.Ahmad Website to EXE";
-                  Width = 650;
-                  Height = 430;
-                  MinimumSize = new Size(550, 380);
+                  Width = 720;
+                  Height = 490;
+                  MinimumSize = new Size(600, 430);
                   StartPosition = FormStartPosition.CenterScreen;
-                  BackColor = Color.FromArgb(22, 24, 30);
+                  BackColor = Color.FromArgb(19, 22, 30);
                   ForeColor = Color.White;
+                  Font = new Font("Segoe UI", 10);
 
                   var title = new Label {
                       Text = "Dr.Ahmad Website to EXE",
-                      Left = 25, Top = 25, Width = 570, Height = 42,
-                      Font = new Font("Segoe UI", 19, FontStyle.Bold),
+                      Left = 28, Top = 25, Width = 640, Height = 45,
+                      Font = new Font("Segoe UI", 21, FontStyle.Bold),
                       ForeColor = Color.White
                   };
                   Controls.Add(title);
 
-                  var subtitle = new Label {
-                      Text = "Turn a website into a Windows desktop app",
-                      Left = 28, Top = 75, Width = 570, Height = 28,
+                  var description = new Label {
+                      Text = "Create a separate Windows application from any website URL.",
+                      Left = 30, Top = 80, Width = 640, Height = 30,
                       ForeColor = Color.LightGray
                   };
-                  Controls.Add(subtitle);
+                  Controls.Add(description);
 
-                  Controls.Add(MakeLabel("Website URL", 28, 125));
+                  AddLabel("Website URL", 30, 140);
 
-                  urlBox.SetBounds(28, 153, 570, 36);
-                  urlBox.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+                  urlBox.SetBounds(30, 170, 640, 38);
+                  urlBox.Anchor = AnchorStyles.Top |
+                                  AnchorStyles.Left |
                                   AnchorStyles.Right;
                   urlBox.Font = new Font("Segoe UI", 11);
                   urlBox.PlaceholderText = "https://example.com";
                   Controls.Add(urlBox);
 
-                  Controls.Add(MakeLabel("Application name", 28, 210));
+                  AddLabel("Application name", 30, 235);
 
-                  nameBox.SetBounds(28, 238, 570, 36);
-                  nameBox.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+                  nameBox.SetBounds(30, 265, 640, 38);
+                  nameBox.Anchor = AnchorStyles.Top |
+                                   AnchorStyles.Left |
                                    AnchorStyles.Right;
                   nameBox.Font = new Font("Segoe UI", 11);
                   nameBox.Text = "My Website App";
                   Controls.Add(nameBox);
 
-                  var convert = new Button {
-                      Text = "Convert to EXE",
-                      Left = 28, Top = 300, Width = 190, Height = 44,
-                      BackColor = Color.FromArgb(45, 115, 220),
-                      ForeColor = Color.White,
-                      FlatStyle = FlatStyle.Flat,
-                      Font = new Font("Segoe UI", 11, FontStyle.Bold)
-                  };
-                  convert.Click += (_, _) => ConvertWebsite();
-                  Controls.Add(convert);
+                  buildButton.Text = "CREATE WEBSITE EXE";
+                  buildButton.SetBounds(30, 330, 230, 48);
+                  buildButton.BackColor = Color.FromArgb(42, 111, 220);
+                  buildButton.ForeColor = Color.White;
+                  buildButton.FlatStyle = FlatStyle.Flat;
+                  buildButton.Font = new Font(
+                      "Segoe UI", 11, FontStyle.Bold);
+                  buildButton.Click += (_, _) => BuildWebsiteApp();
+                  Controls.Add(buildButton);
 
-                  status.SetBounds(28, 355, 570, 35);
-                  status.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+                  status.SetBounds(30, 395, 640, 35);
+                  status.Anchor = AnchorStyles.Top |
+                                  AnchorStyles.Left |
                                   AnchorStyles.Right;
                   status.ForeColor = Color.LightGreen;
                   Controls.Add(status);
               }
 
-              Label MakeLabel(string text, int x, int y)
+              private void AddLabel(string text, int x, int y)
               {
-                  return new Label {
+                  Controls.Add(new Label {
                       Text = text,
-                      Left = x, Top = y, Width = 570, Height = 25,
+                      Left = x, Top = y,
+                      Width = 640, Height = 25,
                       ForeColor = Color.White,
                       Font = new Font("Segoe UI", 10, FontStyle.Bold)
-                  };
+                  });
               }
 
-              void ConvertWebsite()
+              private void BuildWebsiteApp()
               {
                   string rawUrl = urlBox.Text.Trim();
                   string appName = nameBox.Text.Trim();
 
-                  if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out Uri? uri) ||
-                      (uri.Scheme != "http" && uri.Scheme != "https"))
+                  if (!Uri.TryCreate(
+                      rawUrl, UriKind.Absolute, out Uri? website) ||
+                      (website.Scheme != "http" &&
+                       website.Scheme != "https"))
                   {
                       MessageBox.Show(
-                          "Enter a valid website URL beginning with https:// or http://");
+                          "Enter a valid URL beginning with https:// or http://");
                       return;
                   }
 
@@ -171,19 +255,30 @@ jobs:
                   foreach (char c in Path.GetInvalidFileNameChars())
                       appName = appName.Replace(c, '_');
 
+                  appName = appName.Trim().TrimEnd('.');
+
+                  if (string.IsNullOrWhiteSpace(appName))
+                  {
+                      MessageBox.Show("Enter a valid application name.");
+                      return;
+                  }
+
                   string desktop = Environment.GetFolderPath(
                       Environment.SpecialFolder.DesktopDirectory);
 
-                  string outputExe = Path.Combine(desktop, appName + ".exe");
-                  string outputConfig = Path.Combine(desktop, appName + ".url");
+                  string output = Path.Combine(
+                      desktop, appName + ".exe");
 
                   try
                   {
+                      buildButton.Enabled = false;
+                      status.Text = "Building your website application...";
+
                       string currentExe = Application.ExecutablePath;
 
                       if (string.Equals(
                           Path.GetFullPath(currentExe),
-                          Path.GetFullPath(outputExe),
+                          Path.GetFullPath(output),
                           StringComparison.OrdinalIgnoreCase))
                       {
                           MessageBox.Show(
@@ -191,20 +286,27 @@ jobs:
                           return;
                       }
 
-                      File.Copy(currentExe, outputExe, true);
-                      File.WriteAllText(outputConfig, uri.AbsoluteUri);
+                      EmbeddedSite.CreateExe(
+                          currentExe, output, website);
 
-                      status.Text = "Created successfully on your Desktop!";
+                      status.Text = "Application created successfully!";
+
                       MessageBox.Show(
-                          "Your website app has been created!\n\n" +
-                          outputExe + "\n\n" +
-                          "Keep the matching .url file beside the EXE.",
+                          "Your new EXE application is ready!\n\n" +
+                          output +
+                          "\n\nThe website address is embedded inside the EXE.",
                           "Dr.Ahmad Website to EXE");
                   }
                   catch (Exception ex)
                   {
+                      status.Text = "Build failed.";
                       MessageBox.Show(
-                          "Could not create the application:\n" + ex.Message);
+                          "Could not create the application:\n" + ex.Message,
+                          "Build Error");
+                  }
+                  finally
+                  {
+                      buildButton.Enabled = true;
                   }
               }
           }
@@ -217,7 +319,7 @@ jobs:
           using Microsoft.Web.WebView2.WinForms;
           using Microsoft.Web.WebView2.Core;
 
-          namespace DrAhmadWebsiteToExe;
+          namespace DrAhmadWebsiteBuilder;
 
           public class SiteForm : Form
           {
@@ -227,7 +329,8 @@ jobs:
               public SiteForm(Uri url)
               {
                   website = url;
-                  Text = url.Host;
+
+                  Text = website.Host + " App";
                   Width = 1200;
                   Height = 800;
                   MinimumSize = new Size(650, 450);
@@ -241,16 +344,23 @@ jobs:
                       try
                       {
                           await browser.EnsureCoreWebView2Async();
-                          browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
-                          browser.CoreWebView2.Settings.IsStatusBarEnabled = false;
-                          browser.CoreWebView2.Navigate(website.AbsoluteUri);
+
+                          browser.CoreWebView2.Settings
+                              .AreDefaultContextMenusEnabled = true;
+
+                          browser.CoreWebView2.Settings
+                              .IsStatusBarEnabled = false;
+
+                          browser.CoreWebView2.Navigate(
+                              website.AbsoluteUri);
                       }
                       catch (Exception ex)
                       {
                           MessageBox.Show(
-                              "Could not start WebView2. Install Microsoft Edge WebView2 Runtime.\n\n" +
+                              "WebView2 could not start. Install Microsoft Edge WebView2 Runtime.\n\n" +
                               ex.Message,
-                              "Website App Error");
+                              "Dr.Ahmad Website App");
+
                           Close();
                       }
                   };
@@ -258,10 +368,10 @@ jobs:
           }
           '@ | Set-Content SiteForm.cs -Encoding UTF8
 
-      - name: Publish standalone application
+      - name: Build standalone Windows EXE
         shell: pwsh
         run: |
-          dotnet publish DrAhmadWebsiteToExe/DrAhmadWebsiteToExe.csproj `
+          dotnet publish DrAhmadWebsiteBuilder/DrAhmadWebsiteBuilder.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
@@ -269,16 +379,16 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -o publish
 
-      - name: Upload EXE
+      - name: Upload converter EXE
         uses: actions/upload-artifact@v4
         with:
-          name: DrAhmad-Website-to-EXE
-          path: publish/DrAhmadWebsiteToExe.exe
+          name: DrAhmad-Website-to-EXE-Converter
+          path: publish/DrAhmadWebsiteBuilder.exe
 
-      - name: Create Release
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: website-to-exe-${{ github.run_number }}
-          name: Dr.Ahmad Website to EXE
-          files: publish/DrAhmadWebsiteToExe.exe
+          tag_name: website-builder-${{ github.run_number }}
+          name: Dr.Ahmad Website to EXE Builder
+          files: publish/DrAhmadWebsiteBuilder.exe
           generate_release_notes: true
