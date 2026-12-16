@@ -1,5 +1,5 @@
 
-name: Build Dr.Ahmad Website Copier EXE
+name: Dr.Ahmad Website to EXE
 
 on:
   workflow_dispatch:
@@ -20,19 +20,19 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Create CSharp project
+      - name: Create application
         shell: pwsh
         run: |
-          dotnet new winforms -n DrAhmadWebsiteCopier -f net8.0
-          cd DrAhmadWebsiteCopier
-
-          dotnet add package AngleSharp
+          dotnet new winforms -n DrAhmadWebsiteToExe -f net8.0
+          cd DrAhmadWebsiteToExe
+          dotnet add package Microsoft.Web.WebView2
 
           @'
           using System;
+          using System.IO;
           using System.Windows.Forms;
 
-          namespace DrAhmadWebsiteCopier;
+          namespace DrAhmadWebsiteToExe;
 
           internal static class Program
           {
@@ -40,6 +40,25 @@ jobs:
               static void Main()
               {
                   ApplicationConfiguration.Initialize();
+
+                  string exe = Application.ExecutablePath;
+                  string config = Path.ChangeExtension(exe, ".url");
+
+                  if (File.Exists(config))
+                  {
+                      string url = File.ReadAllText(config).Trim();
+
+                      if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) &&
+                          (uri.Scheme == "http" || uri.Scheme == "https"))
+                      {
+                          Application.Run(new SiteForm(uri));
+                          return;
+                      }
+
+                      MessageBox.Show("The website configuration is invalid.");
+                      return;
+                  }
+
                   Application.Run(new MainForm());
               }
           }
@@ -48,395 +67,201 @@ jobs:
           @'
           using System;
           using System.IO;
-          using System.Net.Http;
-          using System.Collections.Generic;
-          using System.Linq;
-          using System.Threading.Tasks;
+          using System.Drawing;
           using System.Windows.Forms;
-          using AngleSharp.Html.Parser;
-          using AngleSharp.Dom;
 
-          namespace DrAhmadWebsiteCopier;
+          namespace DrAhmadWebsiteToExe;
 
           public class MainForm : Form
           {
               TextBox urlBox = new();
-              TextBox folderBox = new();
-              TextBox logBox = new();
-              NumericUpDown pageLimit = new();
-              Button startButton = new();
-              HttpClient client = new();
+              TextBox nameBox = new();
+              Label status = new();
 
               public MainForm()
               {
-                  Text = "Dr.Ahmad Website Copier";
-                  Width = 850;
-                  Height = 650;
-                  MinimumSize = new System.Drawing.Size(700, 500);
+                  Text = "Dr.Ahmad Website to EXE";
+                  Width = 650;
+                  Height = 430;
+                  MinimumSize = new Size(550, 380);
                   StartPosition = FormStartPosition.CenterScreen;
+                  BackColor = Color.FromArgb(22, 24, 30);
+                  ForeColor = Color.White;
 
                   var title = new Label {
-                      Text = "Dr.Ahmad Website Copier",
-                      Left = 20, Top = 15, Width = 700, Height = 35,
-                      Font = new System.Drawing.Font("Arial", 17,
-                          System.Drawing.FontStyle.Bold)
+                      Text = "Dr.Ahmad Website to EXE",
+                      Left = 25, Top = 25, Width = 570, Height = 42,
+                      Font = new Font("Segoe UI", 19, FontStyle.Bold),
+                      ForeColor = Color.White
                   };
                   Controls.Add(title);
 
-                  Controls.Add(new Label {
-                      Text = "Website URL:",
-                      Left = 20, Top = 70, Width = 120
-                  });
+                  var subtitle = new Label {
+                      Text = "Turn a website into a Windows desktop app",
+                      Left = 28, Top = 75, Width = 570, Height = 28,
+                      ForeColor = Color.LightGray
+                  };
+                  Controls.Add(subtitle);
 
-                  urlBox.SetBounds(20, 95, 780, 30);
+                  Controls.Add(MakeLabel("Website URL", 28, 125));
+
+                  urlBox.SetBounds(28, 153, 570, 36);
                   urlBox.Anchor = AnchorStyles.Top | AnchorStyles.Left |
                                   AnchorStyles.Right;
+                  urlBox.Font = new Font("Segoe UI", 11);
                   urlBox.PlaceholderText = "https://example.com";
                   Controls.Add(urlBox);
 
-                  Controls.Add(new Label {
-                      Text = "Save folder:",
-                      Left = 20, Top = 140, Width = 120
-                  });
+                  Controls.Add(MakeLabel("Application name", 28, 210));
 
-                  folderBox.SetBounds(20, 165, 650, 30);
-                  folderBox.Anchor = AnchorStyles.Top | AnchorStyles.Left |
-                                     AnchorStyles.Right;
-                  folderBox.Text = Path.Combine(
-                      Environment.GetFolderPath(
-                          Environment.SpecialFolder.Desktop),
-                      "CopiedWebsite");
-                  Controls.Add(folderBox);
+                  nameBox.SetBounds(28, 238, 570, 36);
+                  nameBox.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+                                   AnchorStyles.Right;
+                  nameBox.Font = new Font("Segoe UI", 11);
+                  nameBox.Text = "My Website App";
+                  Controls.Add(nameBox);
 
-                  var browse = new Button {
-                      Text = "Browse",
-                      Left = 680, Top = 163, Width = 120, Height = 32,
-                      Anchor = AnchorStyles.Top | AnchorStyles.Right
+                  var convert = new Button {
+                      Text = "Convert to EXE",
+                      Left = 28, Top = 300, Width = 190, Height = 44,
+                      BackColor = Color.FromArgb(45, 115, 220),
+                      ForeColor = Color.White,
+                      FlatStyle = FlatStyle.Flat,
+                      Font = new Font("Segoe UI", 11, FontStyle.Bold)
                   };
-                  browse.Click += (_, _) =>
-                  {
-                      using var dialog = new FolderBrowserDialog();
-                      if (dialog.ShowDialog() == DialogResult.OK)
-                          folderBox.Text = dialog.SelectedPath;
+                  convert.Click += (_, _) => ConvertWebsite();
+                  Controls.Add(convert);
+
+                  status.SetBounds(28, 355, 570, 35);
+                  status.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+                                  AnchorStyles.Right;
+                  status.ForeColor = Color.LightGreen;
+                  Controls.Add(status);
+              }
+
+              Label MakeLabel(string text, int x, int y)
+              {
+                  return new Label {
+                      Text = text,
+                      Left = x, Top = y, Width = 570, Height = 25,
+                      ForeColor = Color.White,
+                      Font = new Font("Segoe UI", 10, FontStyle.Bold)
                   };
-                  Controls.Add(browse);
-
-                  Controls.Add(new Label {
-                      Text = "Maximum pages:",
-                      Left = 20, Top = 215, Width = 120
-                  });
-
-                  pageLimit.SetBounds(145, 210, 100, 30);
-                  pageLimit.Minimum = 1;
-                  pageLimit.Maximum = 1000;
-                  pageLimit.Value = 50;
-                  Controls.Add(pageLimit);
-
-                  startButton.Text = "Start Download";
-                  startButton.SetBounds(20, 255, 180, 40);
-                  startButton.Click += async (_, _) => await StartCopy();
-                  Controls.Add(startButton);
-
-                  logBox.SetBounds(20, 315, 780, 270);
-                  logBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
-                                  AnchorStyles.Left | AnchorStyles.Right;
-                  logBox.Multiline = true;
-                  logBox.ReadOnly = true;
-                  logBox.ScrollBars = ScrollBars.Vertical;
-                  Controls.Add(logBox);
-
-                  client.DefaultRequestHeaders.UserAgent.ParseAdd(
-                      "DrAhmadWebsiteCopier/1.0");
-                  client.Timeout = TimeSpan.FromSeconds(30);
               }
 
-              void Log(string message)
+              void ConvertWebsite()
               {
-                  if (InvokeRequired)
+                  string rawUrl = urlBox.Text.Trim();
+                  string appName = nameBox.Text.Trim();
+
+                  if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out Uri? uri) ||
+                      (uri.Scheme != "http" && uri.Scheme != "https"))
                   {
-                      Invoke(() => Log(message));
-                      return;
-                  }
-
-                  logBox.AppendText(
-                      $"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}");
-              }
-
-              string SafeSegment(string value)
-              {
-                  foreach (char c in Path.GetInvalidFileNameChars())
-                      value = value.Replace(c, '_');
-
-                  return value.Replace("..", "_");
-              }
-
-              string LocalPath(Uri uri, string root, bool isPage)
-              {
-                  string path = Uri.UnescapeDataString(uri.AbsolutePath);
-                  var segments = path.Split(
-                      '/', StringSplitOptions.RemoveEmptyEntries)
-                      .Select(SafeSegment).ToList();
-
-                  if (segments.Count == 0)
-                      segments.Add("index.html");
-
-                  string last = segments[^1];
-
-                  if (isPage)
-                  {
-                      if (last.EndsWith("/"))
-                          segments.Add("index.html");
-                      else if (string.IsNullOrEmpty(Path.GetExtension(last)))
-                          segments[^1] = last + ".html";
-                  }
-
-                  string result = Path.Combine(
-                      new[] { root }.Concat(segments).ToArray());
-
-                  string fullRoot = Path.GetFullPath(root) +
-                                    Path.DirectorySeparatorChar;
-                  string fullResult = Path.GetFullPath(result);
-
-                  if (!fullResult.StartsWith(
-                      fullRoot, StringComparison.OrdinalIgnoreCase))
-                      throw new InvalidOperationException("Invalid file path.");
-
-                  return fullResult;
-              }
-
-              string RelativePath(string fromFile, string toFile)
-              {
-                  return Path.GetRelativePath(
-                      Path.GetDirectoryName(fromFile)!,
-                      toFile).Replace('\\', '/');
-              }
-
-              async Task<bool> DownloadAsset(
-                  Uri uri, string root, string pageFile)
-              {
-                  try
-                  {
-                      string target = LocalPath(uri, root, false);
-                      Directory.CreateDirectory(
-                          Path.GetDirectoryName(target)!);
-
-                      if (!File.Exists(target))
-                      {
-                          byte[] data = await client.GetByteArrayAsync(uri);
-                          await File.WriteAllBytesAsync(target, data);
-                          Log("Downloaded: " + uri.AbsolutePath);
-                      }
-
-                      return true;
-                  }
-                  catch (Exception ex)
-                  {
-                      Log("Skipped asset: " + ex.Message);
-                      return false;
-                  }
-              }
-
-              async Task StartCopy()
-              {
-                  if (!Uri.TryCreate(
-                      urlBox.Text.Trim(),
-                      UriKind.Absolute,
-                      out Uri? startUri) ||
-                      (startUri.Scheme != "http" &&
-                       startUri.Scheme != "https"))
-                  {
-                      MessageBox.Show("Please enter a valid HTTP or HTTPS URL.");
-                      return;
-                  }
-
-                  string root = folderBox.Text.Trim();
-
-                  if (string.IsNullOrWhiteSpace(root))
-                  {
-                      MessageBox.Show("Choose a save folder.");
-                      return;
-                  }
-
-                  startButton.Enabled = false;
-                  logBox.Clear();
-
-                  try
-                  {
-                      Directory.CreateDirectory(root);
-
-                      var queue = new Queue<Uri>();
-                      var visited = new HashSet<string>(
-                          StringComparer.OrdinalIgnoreCase);
-
-                      queue.Enqueue(startUri);
-
-                      int limit = (int)pageLimit.Value;
-                      int completed = 0;
-
-                      var parser = new HtmlParser();
-
-                      while (queue.Count > 0 && completed < limit)
-                      {
-                          Uri current = queue.Dequeue();
-
-                          string pageKey = current.GetLeftPart(
-                              UriPartial.Path);
-
-                          if (!visited.Add(pageKey))
-                              continue;
-
-                          try
-                          {
-                              Log("Loading: " + current);
-
-                              string html = await client.GetStringAsync(current);
-                              var document = await parser.ParseDocumentAsync(html);
-
-                              string pageFile = LocalPath(
-                                  current, root, true);
-
-                              Directory.CreateDirectory(
-                                  Path.GetDirectoryName(pageFile)!);
-
-                              // Download same-host page resources.
-                              var resourceElements = document.QuerySelectorAll(
-                                  "[src], [href], [poster]");
-
-                              foreach (var element in resourceElements)
-                              {
-                                  foreach (string attribute in
-                                      new[] { "src", "poster" })
-                                  {
-                                      string? value = element.GetAttribute(attribute);
-
-                                      if (string.IsNullOrWhiteSpace(value))
-                                          continue;
-
-                                      if (!Uri.TryCreate(
-                                          current, value, out Uri? resource))
-                                          continue;
-
-                                      if (resource.Scheme != "http" &&
-                                          resource.Scheme != "https")
-                                          continue;
-
-                                      if (!string.Equals(
-                                          resource.Host,
-                                          startUri.Host,
-                                          StringComparison.OrdinalIgnoreCase))
-                                          continue;
-
-                                      bool ok = await DownloadAsset(
-                                          resource, root, pageFile);
-
-                                      if (ok)
-                                      {
-                                          string assetFile = LocalPath(
-                                              resource, root, false);
-
-                                          element.SetAttribute(
-                                              attribute,
-                                              RelativePath(pageFile, assetFile));
-                                      }
-                                  }
-
-                                  string? href = element.GetAttribute("href");
-
-                                  if (element.LocalName.Equals(
-                                      "a", StringComparison.OrdinalIgnoreCase) &&
-                                      !string.IsNullOrWhiteSpace(href))
-                                  {
-                                      if (Uri.TryCreate(
-                                          current, href, out Uri? link) &&
-                                          link.Scheme.StartsWith("http") &&
-                                          string.Equals(
-                                              link.Host,
-                                              startUri.Host,
-                                              StringComparison.OrdinalIgnoreCase))
-                                      {
-                                          string linkKey = link.GetLeftPart(
-                                              UriPartial.Path);
-
-                                          if (!visited.Contains(linkKey) &&
-                                              completed + queue.Count < limit)
-                                              queue.Enqueue(link);
-
-                                          string linkFile = LocalPath(
-                                              link, root, true);
-
-                                          element.SetAttribute(
-                                              "href",
-                                              RelativePath(pageFile, linkFile));
-                                      }
-                                  }
-
-                                  // Download stylesheet links.
-                                  if (element.LocalName.Equals(
-                                      "link", StringComparison.OrdinalIgnoreCase))
-                                  {
-                                      string? linkHref =
-                                          element.GetAttribute("href");
-
-                                      if (!string.IsNullOrWhiteSpace(linkHref) &&
-                                          Uri.TryCreate(
-                                              current, linkHref,
-                                              out Uri? stylesheet) &&
-                                          stylesheet.AbsolutePath.EndsWith(
-                                              ".css",
-                                              StringComparison.OrdinalIgnoreCase) &&
-                                          stylesheet.Host == startUri.Host)
-                                      {
-                                          bool ok = await DownloadAsset(
-                                              stylesheet, root, pageFile);
-
-                                          if (ok)
-                                          {
-                                              string cssFile = LocalPath(
-                                                  stylesheet, root, false);
-
-                                              element.SetAttribute(
-                                                  "href",
-                                                  RelativePath(pageFile, cssFile));
-                                          }
-                                      }
-                                  }
-                              }
-
-                              await File.WriteAllTextAsync(
-                                  pageFile,
-                                  document.DocumentElement!.OuterHtml);
-
-                              completed++;
-                              Log($"Saved page {completed}/{limit}: {pageFile}");
-                          }
-                          catch (Exception ex)
-                          {
-                              Log("Page error: " + ex.Message);
-                          }
-                      }
-
-                      Log("Finished. Pages saved: " + completed);
                       MessageBox.Show(
-                          $"Download finished. Pages saved: {completed}",
-                          "Dr.Ahmad Website Copier");
+                          "Enter a valid website URL beginning with https:// or http://");
+                      return;
+                  }
+
+                  if (string.IsNullOrWhiteSpace(appName))
+                  {
+                      MessageBox.Show("Enter an application name.");
+                      return;
+                  }
+
+                  foreach (char c in Path.GetInvalidFileNameChars())
+                      appName = appName.Replace(c, '_');
+
+                  string desktop = Environment.GetFolderPath(
+                      Environment.SpecialFolder.DesktopDirectory);
+
+                  string outputExe = Path.Combine(desktop, appName + ".exe");
+                  string outputConfig = Path.Combine(desktop, appName + ".url");
+
+                  try
+                  {
+                      string currentExe = Application.ExecutablePath;
+
+                      if (string.Equals(
+                          Path.GetFullPath(currentExe),
+                          Path.GetFullPath(outputExe),
+                          StringComparison.OrdinalIgnoreCase))
+                      {
+                          MessageBox.Show(
+                              "Choose a different application name.");
+                          return;
+                      }
+
+                      File.Copy(currentExe, outputExe, true);
+                      File.WriteAllText(outputConfig, uri.AbsoluteUri);
+
+                      status.Text = "Created successfully on your Desktop!";
+                      MessageBox.Show(
+                          "Your website app has been created!\n\n" +
+                          outputExe + "\n\n" +
+                          "Keep the matching .url file beside the EXE.",
+                          "Dr.Ahmad Website to EXE");
                   }
                   catch (Exception ex)
                   {
-                      Log("Error: " + ex.Message);
-                      MessageBox.Show(ex.Message, "Error");
-                  }
-                  finally
-                  {
-                      startButton.Enabled = true;
+                      MessageBox.Show(
+                          "Could not create the application:\n" + ex.Message);
                   }
               }
           }
           '@ | Set-Content MainForm.cs -Encoding UTF8
 
-      - name: Build standalone EXE
+          @'
+          using System;
+          using System.Drawing;
+          using System.Windows.Forms;
+          using Microsoft.Web.WebView2.WinForms;
+          using Microsoft.Web.WebView2.Core;
+
+          namespace DrAhmadWebsiteToExe;
+
+          public class SiteForm : Form
+          {
+              private readonly Uri website;
+              private readonly WebView2 browser = new();
+
+              public SiteForm(Uri url)
+              {
+                  website = url;
+                  Text = url.Host;
+                  Width = 1200;
+                  Height = 800;
+                  MinimumSize = new Size(650, 450);
+                  StartPosition = FormStartPosition.CenterScreen;
+
+                  browser.Dock = DockStyle.Fill;
+                  Controls.Add(browser);
+
+                  Shown += async (_, _) =>
+                  {
+                      try
+                      {
+                          await browser.EnsureCoreWebView2Async();
+                          browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+                          browser.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                          browser.CoreWebView2.Navigate(website.AbsoluteUri);
+                      }
+                      catch (Exception ex)
+                      {
+                          MessageBox.Show(
+                              "Could not start WebView2. Install Microsoft Edge WebView2 Runtime.\n\n" +
+                              ex.Message,
+                              "Website App Error");
+                          Close();
+                      }
+                  };
+              }
+          }
+          '@ | Set-Content SiteForm.cs -Encoding UTF8
+
+      - name: Publish standalone application
         shell: pwsh
         run: |
-          dotnet publish DrAhmadWebsiteCopier/DrAhmadWebsiteCopier.csproj `
+          dotnet publish DrAhmadWebsiteToExe/DrAhmadWebsiteToExe.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
@@ -444,16 +269,16 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -o publish
 
-      - name: Upload build artifact
+      - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
-          name: DrAhmad-Website-Copier-Windows
-          path: publish/DrAhmadWebsiteCopier.exe
+          name: DrAhmad-Website-to-EXE
+          path: publish/DrAhmadWebsiteToExe.exe
 
-      - name: Publish GitHub Release
+      - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: website-copier-${{ github.run_number }}
-          name: Dr.Ahmad Website Copier
-          files: publish/DrAhmadWebsiteCopier.exe
+          tag_name: website-to-exe-${{ github.run_number }}
+          name: Dr.Ahmad Website to EXE
+          files: publish/DrAhmadWebsiteToExe.exe
           generate_release_notes: true
