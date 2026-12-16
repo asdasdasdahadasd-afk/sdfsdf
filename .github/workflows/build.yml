@@ -1,10 +1,11 @@
 
-name: Dr.Ahmad Website to EXE Builder
+name: Build Dr.Ahmad Mason Warrior
 
 on:
   workflow_dispatch:
   push:
     paths:
+      - "**.rar"
       - ".github/workflows/build.yml"
 
 permissions:
@@ -15,363 +16,87 @@ jobs:
     runs-on: windows-latest
 
     steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install 7-Zip
+        shell: pwsh
+        run: |
+          choco install 7zip -y --no-progress
+
+          $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe"
+
+          if (!(Test-Path $sevenZip)) {
+            throw "7-Zip installation failed."
+          }
+
+          "SEVEN_ZIP=$sevenZip" | Out-File `
+            -FilePath $env:GITHUB_ENV -Append
+
+      - name: Extract RAR Project
+        shell: pwsh
+        run: |
+          $archives = Get-ChildItem `
+            -Path $env:GITHUB_WORKSPACE `
+            -Filter "*.rar" `
+            -File `
+            -Recurse
+
+          if ($archives.Count -eq 0) {
+            throw "No RAR archive found in repository."
+          }
+
+          if ($archives.Count -gt 1) {
+            throw "Please upload only one RAR project archive."
+          }
+
+          $extractPath = "$env:RUNNER_TEMP\DrAhmadSource"
+
+          New-Item -ItemType Directory `
+            -Path $extractPath -Force | Out-Null
+
+          & $env:SEVEN_ZIP x `
+            $archives[0].FullName `
+            "-o$extractPath" `
+            -y
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "RAR extraction failed. Check that the archive is valid and not password-protected."
+          }
+
+          $projects = Get-ChildItem `
+            -Path $extractPath `
+            -Filter "DrAhmadDesktopApp.csproj" `
+            -File `
+            -Recurse
+
+          if ($projects.Count -ne 1) {
+            throw "Could not find exactly one DrAhmadDesktopApp.csproj."
+          }
+
+          $projectDir = $projects[0].Directory.FullName
+          $sourceRoot = Split-Path `
+            (Split-Path $projectDir -Parent) -Parent
+
+          if (!(Test-Path "$sourceRoot/site/index.html")) {
+            throw "The site/index.html file is missing from the RAR archive."
+          }
+
+          "PROJECT_FILE=$($projects[0].FullName)" |
+            Out-File $env:GITHUB_ENV -Append
+
+          "SOURCE_ROOT=$sourceRoot" |
+            Out-File $env:GITHUB_ENV -Append
+
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      - name: Generate application source
+      - name: Build Windows EXE
         shell: pwsh
         run: |
-          dotnet new winforms -n DrAhmadWebsiteBuilder -f net8.0
-          cd DrAhmadWebsiteBuilder
-
-          dotnet add package Microsoft.Web.WebView2
-
-          @'
-          using System;
-          using System.IO;
-          using System.Text;
-          using System.Windows.Forms;
-
-          namespace DrAhmadWebsiteBuilder;
-
-          internal static class Program
-          {
-              [STAThread]
-              static void Main()
-              {
-                  ApplicationConfiguration.Initialize();
-
-                  if (EmbeddedSite.TryRead(
-                      Application.ExecutablePath,
-                      out Uri? website))
-                  {
-                      Application.Run(new SiteForm(website!));
-                  }
-                  else
-                  {
-                      Application.Run(new MainForm());
-                  }
-              }
-          }
-
-          internal static class EmbeddedSite
-          {
-              private static readonly byte[] Marker =
-                  Encoding.ASCII.GetBytes("DRAHMADWEBSITE01");
-
-              public static bool TryRead(string file, out Uri? website)
-              {
-                  website = null;
-
-                  try
-                  {
-                      using var stream = new FileStream(
-                          file, FileMode.Open, FileAccess.Read,
-                          FileShare.ReadWrite | FileShare.Delete);
-
-                      if (stream.Length < 24)
-                          return false;
-
-                      stream.Seek(-24, SeekOrigin.End);
-
-                      using var reader = new BinaryReader(stream);
-
-                      long length = reader.ReadInt64();
-                      byte[] marker = reader.ReadBytes(16);
-
-                      if (marker.Length != 16 ||
-                          !marker.AsSpan().SequenceEqual(Marker))
-                          return false;
-
-                      if (length < 1 || length > 8192 ||
-                          length > stream.Length - 24)
-                          return false;
-
-                      stream.Seek(-24 - length, SeekOrigin.End);
-
-                      byte[] data = reader.ReadBytes((int)length);
-
-                      if (data.Length != length)
-                          return false;
-
-                      string text = Encoding.UTF8.GetString(data);
-
-                      if (!Uri.TryCreate(
-                          text, UriKind.Absolute, out Uri? parsed))
-                          return false;
-
-                      if (parsed.Scheme != "http" &&
-                          parsed.Scheme != "https")
-                          return false;
-
-                      website = parsed;
-                      return true;
-                  }
-                  catch
-                  {
-                      return false;
-                  }
-              }
-
-              public static void CreateExe(
-                  string sourceExe,
-                  string outputExe,
-                  Uri website)
-              {
-                  byte[] url = Encoding.UTF8.GetBytes(
-                      website.AbsoluteUri);
-
-                  if (url.Length > 8192)
-                      throw new InvalidOperationException("URL is too long.");
-
-                  File.Copy(sourceExe, outputExe, true);
-
-                  using var stream = new FileStream(
-                      outputExe, FileMode.Append,
-                      FileAccess.Write, FileShare.None);
-
-                  using var writer = new BinaryWriter(stream);
-
-                  writer.Write(url);
-                  writer.Write((long)url.Length);
-                  writer.Write(Marker);
-              }
-          }
-          '@ | Set-Content Program.cs -Encoding UTF8
-
-          @'
-          using System;
-          using System.IO;
-          using System.Drawing;
-          using System.Windows.Forms;
-
-          namespace DrAhmadWebsiteBuilder;
-
-          public class MainForm : Form
-          {
-              private readonly TextBox urlBox = new();
-              private readonly TextBox nameBox = new();
-              private readonly Label status = new();
-              private readonly Button buildButton = new();
-
-              public MainForm()
-              {
-                  Text = "Dr.Ahmad Website to EXE";
-                  Width = 720;
-                  Height = 490;
-                  MinimumSize = new Size(600, 430);
-                  StartPosition = FormStartPosition.CenterScreen;
-                  BackColor = Color.FromArgb(19, 22, 30);
-                  ForeColor = Color.White;
-                  Font = new Font("Segoe UI", 10);
-
-                  var title = new Label {
-                      Text = "Dr.Ahmad Website to EXE",
-                      Left = 28, Top = 25, Width = 640, Height = 45,
-                      Font = new Font("Segoe UI", 21, FontStyle.Bold),
-                      ForeColor = Color.White
-                  };
-                  Controls.Add(title);
-
-                  var description = new Label {
-                      Text = "Create a separate Windows application from any website URL.",
-                      Left = 30, Top = 80, Width = 640, Height = 30,
-                      ForeColor = Color.LightGray
-                  };
-                  Controls.Add(description);
-
-                  AddLabel("Website URL", 30, 140);
-
-                  urlBox.SetBounds(30, 170, 640, 38);
-                  urlBox.Anchor = AnchorStyles.Top |
-                                  AnchorStyles.Left |
-                                  AnchorStyles.Right;
-                  urlBox.Font = new Font("Segoe UI", 11);
-                  urlBox.PlaceholderText = "https://example.com";
-                  Controls.Add(urlBox);
-
-                  AddLabel("Application name", 30, 235);
-
-                  nameBox.SetBounds(30, 265, 640, 38);
-                  nameBox.Anchor = AnchorStyles.Top |
-                                   AnchorStyles.Left |
-                                   AnchorStyles.Right;
-                  nameBox.Font = new Font("Segoe UI", 11);
-                  nameBox.Text = "My Website App";
-                  Controls.Add(nameBox);
-
-                  buildButton.Text = "CREATE WEBSITE EXE";
-                  buildButton.SetBounds(30, 330, 230, 48);
-                  buildButton.BackColor = Color.FromArgb(42, 111, 220);
-                  buildButton.ForeColor = Color.White;
-                  buildButton.FlatStyle = FlatStyle.Flat;
-                  buildButton.Font = new Font(
-                      "Segoe UI", 11, FontStyle.Bold);
-                  buildButton.Click += (_, _) => BuildWebsiteApp();
-                  Controls.Add(buildButton);
-
-                  status.SetBounds(30, 395, 640, 35);
-                  status.Anchor = AnchorStyles.Top |
-                                  AnchorStyles.Left |
-                                  AnchorStyles.Right;
-                  status.ForeColor = Color.LightGreen;
-                  Controls.Add(status);
-              }
-
-              private void AddLabel(string text, int x, int y)
-              {
-                  Controls.Add(new Label {
-                      Text = text,
-                      Left = x, Top = y,
-                      Width = 640, Height = 25,
-                      ForeColor = Color.White,
-                      Font = new Font("Segoe UI", 10, FontStyle.Bold)
-                  });
-              }
-
-              private void BuildWebsiteApp()
-              {
-                  string rawUrl = urlBox.Text.Trim();
-                  string appName = nameBox.Text.Trim();
-
-                  if (!Uri.TryCreate(
-                      rawUrl, UriKind.Absolute, out Uri? website) ||
-                      (website.Scheme != "http" &&
-                       website.Scheme != "https"))
-                  {
-                      MessageBox.Show(
-                          "Enter a valid URL beginning with https:// or http://");
-                      return;
-                  }
-
-                  if (string.IsNullOrWhiteSpace(appName))
-                  {
-                      MessageBox.Show("Enter an application name.");
-                      return;
-                  }
-
-                  foreach (char c in Path.GetInvalidFileNameChars())
-                      appName = appName.Replace(c, '_');
-
-                  appName = appName.Trim().TrimEnd('.');
-
-                  if (string.IsNullOrWhiteSpace(appName))
-                  {
-                      MessageBox.Show("Enter a valid application name.");
-                      return;
-                  }
-
-                  string desktop = Environment.GetFolderPath(
-                      Environment.SpecialFolder.DesktopDirectory);
-
-                  string output = Path.Combine(
-                      desktop, appName + ".exe");
-
-                  try
-                  {
-                      buildButton.Enabled = false;
-                      status.Text = "Building your website application...";
-
-                      string currentExe = Application.ExecutablePath;
-
-                      if (string.Equals(
-                          Path.GetFullPath(currentExe),
-                          Path.GetFullPath(output),
-                          StringComparison.OrdinalIgnoreCase))
-                      {
-                          MessageBox.Show(
-                              "Choose a different application name.");
-                          return;
-                      }
-
-                      EmbeddedSite.CreateExe(
-                          currentExe, output, website);
-
-                      status.Text = "Application created successfully!";
-
-                      MessageBox.Show(
-                          "Your new EXE application is ready!\n\n" +
-                          output +
-                          "\n\nThe website address is embedded inside the EXE.",
-                          "Dr.Ahmad Website to EXE");
-                  }
-                  catch (Exception ex)
-                  {
-                      status.Text = "Build failed.";
-                      MessageBox.Show(
-                          "Could not create the application:\n" + ex.Message,
-                          "Build Error");
-                  }
-                  finally
-                  {
-                      buildButton.Enabled = true;
-                  }
-              }
-          }
-          '@ | Set-Content MainForm.cs -Encoding UTF8
-
-          @'
-          using System;
-          using System.Drawing;
-          using System.Windows.Forms;
-          using Microsoft.Web.WebView2.WinForms;
-          using Microsoft.Web.WebView2.Core;
-
-          namespace DrAhmadWebsiteBuilder;
-
-          public class SiteForm : Form
-          {
-              private readonly Uri website;
-              private readonly WebView2 browser = new();
-
-              public SiteForm(Uri url)
-              {
-                  website = url;
-
-                  Text = website.Host + " App";
-                  Width = 1200;
-                  Height = 800;
-                  MinimumSize = new Size(650, 450);
-                  StartPosition = FormStartPosition.CenterScreen;
-
-                  browser.Dock = DockStyle.Fill;
-                  Controls.Add(browser);
-
-                  Shown += async (_, _) =>
-                  {
-                      try
-                      {
-                          await browser.EnsureCoreWebView2Async();
-
-                          browser.CoreWebView2.Settings
-                              .AreDefaultContextMenusEnabled = true;
-
-                          browser.CoreWebView2.Settings
-                              .IsStatusBarEnabled = false;
-
-                          browser.CoreWebView2.Navigate(
-                              website.AbsoluteUri);
-                      }
-                      catch (Exception ex)
-                      {
-                          MessageBox.Show(
-                              "WebView2 could not start. Install Microsoft Edge WebView2 Runtime.\n\n" +
-                              ex.Message,
-                              "Dr.Ahmad Website App");
-
-                          Close();
-                      }
-                  };
-              }
-          }
-          '@ | Set-Content SiteForm.cs -Encoding UTF8
-
-      - name: Build standalone Windows EXE
-        shell: pwsh
-        run: |
-          dotnet publish DrAhmadWebsiteBuilder/DrAhmadWebsiteBuilder.csproj `
+          dotnet publish "$env:PROJECT_FILE" `
             -c Release `
             -r win-x64 `
             --self-contained true `
@@ -379,16 +104,46 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -o publish
 
-      - name: Upload converter EXE
+          if ($LASTEXITCODE -ne 0) {
+            throw "EXE build failed."
+          }
+
+          if (!(Test-Path "publish/DrAhmadDesktopApp.exe")) {
+            throw "EXE file was not generated."
+          }
+
+      - name: Copy Website Files
+        shell: pwsh
+        run: |
+          Copy-Item `
+            "$env:SOURCE_ROOT/site" `
+            "publish/site" `
+            -Recurse -Force
+
+          if (!(Test-Path "publish/site/index.html")) {
+            throw "Website files were not copied."
+          }
+
+      - name: Package Application
+        shell: pwsh
+        run: |
+          Compress-Archive `
+            -Path "publish/*" `
+            -DestinationPath "DrAhmad-MasonWarrior-Windows.zip" `
+            -Force
+
+      - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DrAhmad-Website-to-EXE-Converter
-          path: publish/DrAhmadWebsiteBuilder.exe
+          name: DrAhmad-MasonWarrior-Windows
+          path: DrAhmad-MasonWarrior-Windows.zip
+          if-no-files-found: error
 
-      - name: Publish GitHub Release
+      - name: Publish Release
+        if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: website-builder-${{ github.run_number }}
-          name: Dr.Ahmad Website to EXE Builder
-          files: publish/DrAhmadWebsiteBuilder.exe
+          tag_name: dr-ahmad-${{ github.run_number }}
+          name: Dr.Ahmad Mason Warrior
+          files: DrAhmad-MasonWarrior-Windows.zip
           generate_release_notes: true
