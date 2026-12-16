@@ -1,6 +1,11 @@
-name: Build Video EXE Maker
+
+name: Build Dr.Ahmad Website Copier EXE
+
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build.yml"
 
 permissions:
   contents: write
@@ -8,475 +13,447 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: actions/setup-dotnet@v4
+    steps:
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      - name: Generate player project
-        shell: bash
+      - name: Create CSharp project
+        shell: pwsh
         run: |
-          mkdir -p player
+          dotnet new winforms -n DrAhmadWebsiteCopier -f net8.0
+          cd DrAhmadWebsiteCopier
 
-          cat > player/VideoPlayer.csproj << 'EOF'
-          <Project Sdk="Microsoft.NET.Sdk">
-            <PropertyGroup>
-              <OutputType>WinExe</OutputType>
-              <TargetFramework>net8.0-windows</TargetFramework>
-              <UseWPF>true</UseWPF>
-              <AssemblyName>VideoPlayer</AssemblyName>
-              <PublishSingleFile>true</PublishSingleFile>
-              <SelfContained>true</SelfContained>
-              <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-              <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
-              <Company>Dr.ahmad</Company>
-              <Product>Video EXE</Product>
-              <Copyright>(c) Dr.ahmad - discord.gg/ll4</Copyright>
-            </PropertyGroup>
-          </Project>
-          EOF
+          dotnet add package AngleSharp
 
-          cat > player/Program.cs << 'EOF'
+          @'
           using System;
-          using System.IO;
-          using System.Text;
-          using System.Windows;
-          using System.Windows.Controls;
-          using System.Windows.Input;
-          using System.Windows.Media;
+          using System.Windows.Forms;
 
-          class Program
+          namespace DrAhmadWebsiteCopier;
+
+          internal static class Program
           {
               [STAThread]
               static void Main()
               {
-                  new Application().Run(new Player());
+                  ApplicationConfiguration.Initialize();
+                  Application.Run(new MainForm());
               }
           }
+          '@ | Set-Content Program.cs -Encoding UTF8
 
-          class Player : Window
-          {
-              string tempFile;
-              bool hasVideo;
-
-              public Player()
-              {
-                  WindowStyle = WindowStyle.None;
-                  WindowState = WindowState.Maximized;
-                  Topmost = true;
-                  Background = Brushes.Black;
-                  Cursor = Cursors.None;
-
-                  KeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
-
-                  try { hasVideo = Extract(); } catch { hasVideo = false; }
-
-                  if (!hasVideo)
-                  {
-                      Loaded += (s, e) =>
-                      {
-                          Topmost = false;
-                          MessageBox.Show("No video is attached to this file.", "Video EXE");
-                          Close();
-                      };
-                      return;
-                  }
-
-                  var media = new MediaElement
-                  {
-                      Source = new Uri(tempFile),
-                      LoadedBehavior = MediaState.Manual,
-                      UnloadedBehavior = MediaState.Manual,
-                      Stretch = Stretch.Uniform
-                  };
-                  media.MediaEnded += (s, e) => { media.Position = TimeSpan.Zero; media.Play(); };
-                  Content = media;
-                  Loaded += (s, e) => media.Play();
-                  Closed += (s, e) => { try { File.Delete(tempFile); } catch { } };
-              }
-
-              bool Extract()
-              {
-                  string path = Environment.ProcessPath;
-                  using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                  {
-                      long total = fs.Length;
-                      if (total < 24) return false;
-
-                      var tr = new byte[24];
-                      fs.Seek(total - 24, SeekOrigin.Begin);
-                      fs.Read(tr, 0, 24);
-
-                      if (Encoding.ASCII.GetString(tr, 16, 8) != "VIDEXE01") return false;
-
-                      string ext = Encoding.ASCII.GetString(tr, 0, 8).Trim('\0');
-                      long len = BitConverter.ToInt64(tr, 8);
-                      if (len <= 0 || len > total - 24) return false;
-
-                      tempFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dr_video_" + Guid.NewGuid() + "." + ext);
-                      fs.Seek(total - 24 - len, SeekOrigin.Begin);
-
-                      using (var o = File.Create(tempFile))
-                      {
-                          var buf = new byte[1 << 20];
-                          long left = len;
-                          while (left > 0)
-                          {
-                              int r = fs.Read(buf, 0, (int)Math.Min(buf.Length, left));
-                              if (r <= 0) break;
-                              o.Write(buf, 0, r);
-                              left -= r;
-                          }
-                      }
-                  }
-                  return true;
-              }
-          }
-          EOF
-
-      - name: Publish player
-        run: dotnet publish player/VideoPlayer.csproj -c Release -r win-x64 -o out_player
-
-      - name: Generate maker project
-        shell: bash
-        run: |
-          mkdir -p maker
-          cp out_player/VideoPlayer.exe maker/player.bin
-
-          cat > maker/VideoExeMaker.csproj << 'EOF'
-          <Project Sdk="Microsoft.NET.Sdk">
-            <PropertyGroup>
-              <OutputType>WinExe</OutputType>
-              <TargetFramework>net8.0-windows</TargetFramework>
-              <UseWPF>true</UseWPF>
-              <AssemblyName>VideoExeMaker</AssemblyName>
-              <PublishSingleFile>true</PublishSingleFile>
-              <SelfContained>true</SelfContained>
-              <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-              <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
-              <Company>Dr.ahmad</Company>
-              <Product>Video EXE Maker</Product>
-              <Copyright>(c) Dr.ahmad - discord.gg/ll4</Copyright>
-            </PropertyGroup>
-            <ItemGroup>
-              <EmbeddedResource Include="player.bin" LogicalName="player" />
-            </ItemGroup>
-          </Project>
-          EOF
-
-          cat > maker/Program.cs << 'EOF'
+          @'
           using System;
-          using System.Diagnostics;
           using System.IO;
+          using System.Net.Http;
+          using System.Collections.Generic;
           using System.Linq;
-          using System.Reflection;
-          using System.Text;
           using System.Threading.Tasks;
-          using System.Windows;
-          using System.Windows.Controls;
-          using System.Windows.Input;
-          using System.Windows.Media;
-          using System.Windows.Media.Animation;
-          using System.Windows.Media.Effects;
-          using Microsoft.Win32;
+          using System.Windows.Forms;
+          using AngleSharp.Html.Parser;
+          using AngleSharp.Dom;
 
-          class Program
+          namespace DrAhmadWebsiteCopier;
+
+          public class MainForm : Form
           {
-              [STAThread]
-              static void Main()
+              TextBox urlBox = new();
+              TextBox folderBox = new();
+              TextBox logBox = new();
+              NumericUpDown pageLimit = new();
+              Button startButton = new();
+              HttpClient client = new();
+
+              public MainForm()
               {
-                  new Application().Run(new Maker());
-              }
-          }
+                  Text = "Dr.Ahmad Website Copier";
+                  Width = 850;
+                  Height = 650;
+                  MinimumSize = new System.Drawing.Size(700, 500);
+                  StartPosition = FormStartPosition.CenterScreen;
 
-          class Maker : Window
-          {
-              static readonly string[] Exts = { ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm" };
-
-              string videoPath;
-              bool busy;
-              TextBlock dropText, status;
-              ProgressBar bar;
-
-              public Maker()
-              {
-                  Title = "Video EXE Maker - Dr.ahmad";
-                  Width = 600;
-                  Height = 680;
-                  ResizeMode = ResizeMode.CanMinimize;
-                  WindowStartupLocation = WindowStartupLocation.CenterScreen;
-
-                  var bg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-                  var s1 = new GradientStop(Color.FromRgb(15, 12, 41), 0);
-                  var s2 = new GradientStop(Color.FromRgb(48, 43, 99), 0.55);
-                  var s3 = new GradientStop(Color.FromRgb(36, 36, 62), 1);
-                  bg.GradientStops.Add(s1);
-                  bg.GradientStops.Add(s2);
-                  bg.GradientStops.Add(s3);
-                  Background = bg;
-                  s1.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(26, 35, 126), new Duration(TimeSpan.FromSeconds(4))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
-                  s2.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(106, 27, 154), new Duration(TimeSpan.FromSeconds(5))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
-                  s3.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Color.FromRgb(13, 71, 161), new Duration(TimeSpan.FromSeconds(6))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
-
-                  var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Width = 480 };
-                  var slide = new TranslateTransform(0, 40);
-                  root.RenderTransform = slide;
-                  root.Opacity = 0;
-                  Content = root;
-
-                  var iconScale = new ScaleTransform(1, 1);
-                  var icon = new TextBlock
-                  {
-                      Text = "\U0001F3AC",
-                      FontSize = 70,
-                      HorizontalAlignment = HorizontalAlignment.Center,
-                      RenderTransformOrigin = new Point(0.5, 0.5),
-                      RenderTransform = iconScale
+                  var title = new Label {
+                      Text = "Dr.Ahmad Website Copier",
+                      Left = 20, Top = 15, Width = 700, Height = 35,
+                      Font = new System.Drawing.Font("Arial", 17,
+                          System.Drawing.FontStyle.Bold)
                   };
-                  var pulse = new DoubleAnimation(1.0, 1.15, new Duration(TimeSpan.FromSeconds(1))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
-                  iconScale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
-                  iconScale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
-                  root.Children.Add(icon);
+                  Controls.Add(title);
 
-                  var glow = new DropShadowEffect { Color = Color.FromRgb(179, 136, 255), BlurRadius = 10, ShadowDepth = 0, Opacity = 1 };
-                  glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, new DoubleAnimation(10.0, 32.0, new Duration(TimeSpan.FromSeconds(1.5))) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
-                  root.Children.Add(new TextBlock
-                  {
-                      Text = "Video EXE Maker",
-                      FontSize = 36,
-                      FontWeight = FontWeights.Bold,
-                      Foreground = Brushes.White,
-                      HorizontalAlignment = HorizontalAlignment.Center,
-                      Margin = new Thickness(0, 5, 0, 0),
-                      Effect = glow
-                  });
-                  root.Children.Add(new TextBlock
-                  {
-                      Text = "Turn any video into a fullscreen EXE",
-                      FontSize = 15,
-                      Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 230)),
-                      HorizontalAlignment = HorizontalAlignment.Center,
-                      Margin = new Thickness(0, 4, 0, 25)
+                  Controls.Add(new Label {
+                      Text = "Website URL:",
+                      Left = 20, Top = 70, Width = 120
                   });
 
-                  var dz = new Grid { Height = 140, Cursor = Cursors.Hand, AllowDrop = true };
-                  var rect = new System.Windows.Shapes.Rectangle
-                  {
-                      RadiusX = 18,
-                      RadiusY = 18,
-                      Stroke = new SolidColorBrush(Color.FromRgb(179, 136, 255)),
-                      StrokeThickness = 2,
-                      StrokeDashArray = new DoubleCollection { 5, 3 },
-                      Fill = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255))
-                  };
-                  dz.Children.Add(rect);
-                  dropText = new TextBlock
-                  {
-                      Text = "Click here or drop a video",
-                      FontSize = 17,
-                      Foreground = Brushes.White,
-                      HorizontalAlignment = HorizontalAlignment.Center,
-                      VerticalAlignment = VerticalAlignment.Center,
-                      TextAlignment = TextAlignment.Center,
-                      TextWrapping = TextWrapping.Wrap,
-                      Margin = new Thickness(15)
-                  };
-                  dz.Children.Add(dropText);
-                  dz.MouseEnter += (s, e) => rect.Fill = new SolidColorBrush(Color.FromArgb(80, 179, 136, 255));
-                  dz.MouseLeave += (s, e) => rect.Fill = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
-                  dz.MouseLeftButtonUp += (s, e) => Choose();
-                  dz.Drop += (s, e) =>
-                  {
-                      if (e.Data.GetDataPresent(DataFormats.FileDrop))
-                      {
-                          var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                          if (files.Length > 0) SetVideo(files[0]);
-                      }
-                  };
-                  root.Children.Add(dz);
+                  urlBox.SetBounds(20, 95, 780, 30);
+                  urlBox.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+                                  AnchorStyles.Right;
+                  urlBox.PlaceholderText = "https://example.com";
+                  Controls.Add(urlBox);
 
-                  var btn = MakeButton("Create EXE", Create);
-                  btn.Margin = new Thickness(0, 25, 0, 15);
-                  root.Children.Add(btn);
+                  Controls.Add(new Label {
+                      Text = "Save folder:",
+                      Left = 20, Top = 140, Width = 120
+                  });
 
-                  bar = new ProgressBar
-                  {
-                      Height = 10,
-                      Minimum = 0,
-                      Maximum = 100,
-                      Foreground = new SolidColorBrush(Color.FromRgb(124, 77, 255)),
-                      Background = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
-                      BorderThickness = new Thickness(0)
-                  };
-                  root.Children.Add(bar);
+                  folderBox.SetBounds(20, 165, 650, 30);
+                  folderBox.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+                                     AnchorStyles.Right;
+                  folderBox.Text = Path.Combine(
+                      Environment.GetFolderPath(
+                          Environment.SpecialFolder.Desktop),
+                      "CopiedWebsite");
+                  Controls.Add(folderBox);
 
-                  status = new TextBlock
-                  {
-                      Text = "Ready",
-                      Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 230)),
-                      FontSize = 14,
-                      HorizontalAlignment = HorizontalAlignment.Center,
-                      TextWrapping = TextWrapping.Wrap,
-                      TextAlignment = TextAlignment.Center,
-                      Margin = new Thickness(0, 10, 0, 25)
+                  var browse = new Button {
+                      Text = "Browse",
+                      Left = 680, Top = 163, Width = 120, Height = 32,
+                      Anchor = AnchorStyles.Top | AnchorStyles.Right
                   };
-                  root.Children.Add(status);
+                  browse.Click += (_, _) =>
+                  {
+                      using var dialog = new FolderBrowserDialog();
+                      if (dialog.ShowDialog() == DialogResult.OK)
+                          folderBox.Text = dialog.SelectedPath;
+                  };
+                  Controls.Add(browse);
 
-                  var credit = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 15 };
-                  credit.Inlines.Add(new System.Windows.Documents.Run("Made with \u2665 by ") { Foreground = Brushes.White });
-                  credit.Inlines.Add(new System.Windows.Documents.Run("Dr.ahmad") { Foreground = new SolidColorBrush(Color.FromRgb(255, 215, 64)), FontWeight = FontWeights.Bold });
-                  root.Children.Add(credit);
+                  Controls.Add(new Label {
+                      Text = "Maximum pages:",
+                      Left = 20, Top = 215, Width = 120
+                  });
 
-                  var link = new TextBlock
-                  {
-                      Text = "discord.gg/ll4",
-                      FontSize = 15,
-                      FontWeight = FontWeights.SemiBold,
-                      Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218)),
-                      TextDecorations = TextDecorations.Underline,
-                      HorizontalAlignment = HorizontalAlignment.Center,
-                      Cursor = Cursors.Hand,
-                      Margin = new Thickness(0, 5, 0, 0)
-                  };
-                  link.MouseLeftButtonUp += (s, e) =>
-                  {
-                      try { Process.Start(new ProcessStartInfo("https://discord.gg/ll4") { UseShellExecute = true }); } catch { }
-                  };
-                  link.MouseEnter += (s, e) => link.Foreground = Brushes.White;
-                  link.MouseLeave += (s, e) => link.Foreground = new SolidColorBrush(Color.FromRgb(114, 137, 218));
-                  root.Children.Add(link);
+                  pageLimit.SetBounds(145, 210, 100, 30);
+                  pageLimit.Minimum = 1;
+                  pageLimit.Maximum = 1000;
+                  pageLimit.Value = 50;
+                  Controls.Add(pageLimit);
 
-                  Loaded += (s, e) =>
-                  {
-                      root.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(900))));
-                      slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(40.0, 0.0, new Duration(TimeSpan.FromMilliseconds(900))) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-                  };
+                  startButton.Text = "Start Download";
+                  startButton.SetBounds(20, 255, 180, 40);
+                  startButton.Click += async (_, _) => await StartCopy();
+                  Controls.Add(startButton);
+
+                  logBox.SetBounds(20, 315, 780, 270);
+                  logBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom |
+                                  AnchorStyles.Left | AnchorStyles.Right;
+                  logBox.Multiline = true;
+                  logBox.ReadOnly = true;
+                  logBox.ScrollBars = ScrollBars.Vertical;
+                  Controls.Add(logBox);
+
+                  client.DefaultRequestHeaders.UserAgent.ParseAdd(
+                      "DrAhmadWebsiteCopier/1.0");
+                  client.Timeout = TimeSpan.FromSeconds(30);
               }
 
-              Border MakeButton(string text, Action onClick)
+              void Log(string message)
               {
-                  var scale = new ScaleTransform(1, 1);
-                  var b = new Border
+                  if (InvokeRequired)
                   {
-                      Child = new TextBlock { Text = text, Foreground = Brushes.White, FontSize = 20, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center },
-                      CornerRadius = new CornerRadius(28),
-                      Padding = new Thickness(40, 13, 40, 13),
-                      Background = new LinearGradientBrush(Color.FromRgb(124, 77, 255), Color.FromRgb(224, 64, 251), 0.0),
-                      Cursor = Cursors.Hand,
-                      HorizontalAlignment = HorizontalAlignment.Center,
-                      RenderTransformOrigin = new Point(0.5, 0.5),
-                      RenderTransform = scale,
-                      Effect = new DropShadowEffect { Color = Color.FromRgb(224, 64, 251), BlurRadius = 20, ShadowDepth = 0, Opacity = 0.6 }
-                  };
-                  Action<double> to = v =>
-                  {
-                      var a = new DoubleAnimation(v, new Duration(TimeSpan.FromMilliseconds(150)));
-                      scale.BeginAnimation(ScaleTransform.ScaleXProperty, a);
-                      scale.BeginAnimation(ScaleTransform.ScaleYProperty, a);
-                  };
-                  b.MouseEnter += (s, e) => to(1.07);
-                  b.MouseLeave += (s, e) => to(1.0);
-                  b.MouseLeftButtonDown += (s, e) => to(0.95);
-                  b.MouseLeftButtonUp += (s, e) => { to(1.07); onClick(); };
-                  return b;
-              }
-
-              void Choose()
-              {
-                  var d = new OpenFileDialog { Filter = "Video files|*.mp4;*.mkv;*.avi;*.mov;*.wmv;*.webm|All files|*.*" };
-                  if (d.ShowDialog() == true) SetVideo(d.FileName);
-              }
-
-              void SetVideo(string path)
-              {
-                  string ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
-                  if (!Exts.Contains(ext))
-                  {
-                      status.Text = "Unsupported file. Use mp4, mkv, avi, mov, wmv or webm.";
+                      Invoke(() => Log(message));
                       return;
                   }
-                  videoPath = path;
-                  dropText.Text = "\u2714 " + System.IO.Path.GetFileName(path);
-                  status.Text = "Ready";
-                  bar.Value = 0;
+
+                  logBox.AppendText(
+                      $"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}");
               }
 
-              async void Create()
+              string SafeSegment(string value)
               {
-                  if (busy) return;
-                  if (videoPath == null) { status.Text = "Choose a video first."; return; }
+                  foreach (char c in Path.GetInvalidFileNameChars())
+                      value = value.Replace(c, '_');
 
-                  busy = true;
-                  bar.Value = 0;
-                  status.Text = "Creating...";
-                  string src = videoPath;
+                  return value.Replace("..", "_");
+              }
+
+              string LocalPath(Uri uri, string root, bool isPage)
+              {
+                  string path = Uri.UnescapeDataString(uri.AbsolutePath);
+                  var segments = path.Split(
+                      '/', StringSplitOptions.RemoveEmptyEntries)
+                      .Select(SafeSegment).ToList();
+
+                  if (segments.Count == 0)
+                      segments.Add("index.html");
+
+                  string last = segments[^1];
+
+                  if (isPage)
+                  {
+                      if (last.EndsWith("/"))
+                          segments.Add("index.html");
+                      else if (string.IsNullOrEmpty(Path.GetExtension(last)))
+                          segments[^1] = last + ".html";
+                  }
+
+                  string result = Path.Combine(
+                      new[] { root }.Concat(segments).ToArray());
+
+                  string fullRoot = Path.GetFullPath(root) +
+                                    Path.DirectorySeparatorChar;
+                  string fullResult = Path.GetFullPath(result);
+
+                  if (!fullResult.StartsWith(
+                      fullRoot, StringComparison.OrdinalIgnoreCase))
+                      throw new InvalidOperationException("Invalid file path.");
+
+                  return fullResult;
+              }
+
+              string RelativePath(string fromFile, string toFile)
+              {
+                  return Path.GetRelativePath(
+                      Path.GetDirectoryName(fromFile)!,
+                      toFile).Replace('\\', '/');
+              }
+
+              async Task<bool> DownloadAsset(
+                  Uri uri, string root, string pageFile)
+              {
                   try
                   {
-                      Action<double> report = p => Dispatcher.Invoke(new Action(() => bar.Value = p));
-                      string dest = await Task.Run(() => Build(src, report));
-                      bar.Value = 100;
-                      status.Text = "Done! Saved on Desktop: " + System.IO.Path.GetFileName(dest);
+                      string target = LocalPath(uri, root, false);
+                      Directory.CreateDirectory(
+                          Path.GetDirectoryName(target)!);
+
+                      if (!File.Exists(target))
+                      {
+                          byte[] data = await client.GetByteArrayAsync(uri);
+                          await File.WriteAllBytesAsync(target, data);
+                          Log("Downloaded: " + uri.AbsolutePath);
+                      }
+
+                      return true;
                   }
                   catch (Exception ex)
                   {
-                      status.Text = "Error: " + ex.Message;
+                      Log("Skipped asset: " + ex.Message);
+                      return false;
                   }
-                  busy = false;
               }
 
-              static string Build(string src, Action<double> progress)
+              async Task StartCopy()
               {
-                  string desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-                  string baseName = System.IO.Path.GetFileNameWithoutExtension(src);
-                  string dest = System.IO.Path.Combine(desktop, baseName + ".exe");
-                  int n = 1;
-                  while (File.Exists(dest))
+                  if (!Uri.TryCreate(
+                      urlBox.Text.Trim(),
+                      UriKind.Absolute,
+                      out Uri? startUri) ||
+                      (startUri.Scheme != "http" &&
+                       startUri.Scheme != "https"))
                   {
-                      dest = System.IO.Path.Combine(desktop, baseName + " (" + n + ").exe");
-                      n++;
+                      MessageBox.Show("Please enter a valid HTTP or HTTPS URL.");
+                      return;
                   }
 
-                  long videoLen = new FileInfo(src).Length;
-                  var asm = Assembly.GetExecutingAssembly();
+                  string root = folderBox.Text.Trim();
 
-                  using (var o = File.Create(dest))
+                  if (string.IsNullOrWhiteSpace(root))
                   {
-                      using (var stub = asm.GetManifestResourceStream("player"))
-                          stub.CopyTo(o);
+                      MessageBox.Show("Choose a save folder.");
+                      return;
+                  }
 
-                      using (var v = File.OpenRead(src))
+                  startButton.Enabled = false;
+                  logBox.Clear();
+
+                  try
+                  {
+                      Directory.CreateDirectory(root);
+
+                      var queue = new Queue<Uri>();
+                      var visited = new HashSet<string>(
+                          StringComparer.OrdinalIgnoreCase);
+
+                      queue.Enqueue(startUri);
+
+                      int limit = (int)pageLimit.Value;
+                      int completed = 0;
+
+                      var parser = new HtmlParser();
+
+                      while (queue.Count > 0 && completed < limit)
                       {
-                          var buf = new byte[1 << 20];
-                          long done = 0;
-                          int r;
-                          while ((r = v.Read(buf, 0, buf.Length)) > 0)
+                          Uri current = queue.Dequeue();
+
+                          string pageKey = current.GetLeftPart(
+                              UriPartial.Path);
+
+                          if (!visited.Add(pageKey))
+                              continue;
+
+                          try
                           {
-                              o.Write(buf, 0, r);
-                              done += r;
-                              progress(done * 100.0 / videoLen);
+                              Log("Loading: " + current);
+
+                              string html = await client.GetStringAsync(current);
+                              var document = await parser.ParseDocumentAsync(html);
+
+                              string pageFile = LocalPath(
+                                  current, root, true);
+
+                              Directory.CreateDirectory(
+                                  Path.GetDirectoryName(pageFile)!);
+
+                              // Download same-host page resources.
+                              var resourceElements = document.QuerySelectorAll(
+                                  "[src], [href], [poster]");
+
+                              foreach (var element in resourceElements)
+                              {
+                                  foreach (string attribute in
+                                      new[] { "src", "poster" })
+                                  {
+                                      string? value = element.GetAttribute(attribute);
+
+                                      if (string.IsNullOrWhiteSpace(value))
+                                          continue;
+
+                                      if (!Uri.TryCreate(
+                                          current, value, out Uri? resource))
+                                          continue;
+
+                                      if (resource.Scheme != "http" &&
+                                          resource.Scheme != "https")
+                                          continue;
+
+                                      if (!string.Equals(
+                                          resource.Host,
+                                          startUri.Host,
+                                          StringComparison.OrdinalIgnoreCase))
+                                          continue;
+
+                                      bool ok = await DownloadAsset(
+                                          resource, root, pageFile);
+
+                                      if (ok)
+                                      {
+                                          string assetFile = LocalPath(
+                                              resource, root, false);
+
+                                          element.SetAttribute(
+                                              attribute,
+                                              RelativePath(pageFile, assetFile));
+                                      }
+                                  }
+
+                                  string? href = element.GetAttribute("href");
+
+                                  if (element.LocalName.Equals(
+                                      "a", StringComparison.OrdinalIgnoreCase) &&
+                                      !string.IsNullOrWhiteSpace(href))
+                                  {
+                                      if (Uri.TryCreate(
+                                          current, href, out Uri? link) &&
+                                          link.Scheme.StartsWith("http") &&
+                                          string.Equals(
+                                              link.Host,
+                                              startUri.Host,
+                                              StringComparison.OrdinalIgnoreCase))
+                                      {
+                                          string linkKey = link.GetLeftPart(
+                                              UriPartial.Path);
+
+                                          if (!visited.Contains(linkKey) &&
+                                              completed + queue.Count < limit)
+                                              queue.Enqueue(link);
+
+                                          string linkFile = LocalPath(
+                                              link, root, true);
+
+                                          element.SetAttribute(
+                                              "href",
+                                              RelativePath(pageFile, linkFile));
+                                      }
+                                  }
+
+                                  // Download stylesheet links.
+                                  if (element.LocalName.Equals(
+                                      "link", StringComparison.OrdinalIgnoreCase))
+                                  {
+                                      string? linkHref =
+                                          element.GetAttribute("href");
+
+                                      if (!string.IsNullOrWhiteSpace(linkHref) &&
+                                          Uri.TryCreate(
+                                              current, linkHref,
+                                              out Uri? stylesheet) &&
+                                          stylesheet.AbsolutePath.EndsWith(
+                                              ".css",
+                                              StringComparison.OrdinalIgnoreCase) &&
+                                          stylesheet.Host == startUri.Host)
+                                      {
+                                          bool ok = await DownloadAsset(
+                                              stylesheet, root, pageFile);
+
+                                          if (ok)
+                                          {
+                                              string cssFile = LocalPath(
+                                                  stylesheet, root, false);
+
+                                              element.SetAttribute(
+                                                  "href",
+                                                  RelativePath(pageFile, cssFile));
+                                          }
+                                      }
+                                  }
+                              }
+
+                              await File.WriteAllTextAsync(
+                                  pageFile,
+                                  document.DocumentElement!.OuterHtml);
+
+                              completed++;
+                              Log($"Saved page {completed}/{limit}: {pageFile}");
+                          }
+                          catch (Exception ex)
+                          {
+                              Log("Page error: " + ex.Message);
                           }
                       }
 
-                      string ext = System.IO.Path.GetExtension(src).TrimStart('.').ToLowerInvariant();
-                      var extBytes = new byte[8];
-                      var eb = Encoding.ASCII.GetBytes(ext);
-                      Array.Copy(eb, 0, extBytes, 0, Math.Min(8, eb.Length));
-                      o.Write(extBytes, 0, 8);
-                      o.Write(BitConverter.GetBytes(videoLen), 0, 8);
-                      o.Write(Encoding.ASCII.GetBytes("VIDEXE01"), 0, 8);
+                      Log("Finished. Pages saved: " + completed);
+                      MessageBox.Show(
+                          $"Download finished. Pages saved: {completed}",
+                          "Dr.Ahmad Website Copier");
                   }
-                  return dest;
+                  catch (Exception ex)
+                  {
+                      Log("Error: " + ex.Message);
+                      MessageBox.Show(ex.Message, "Error");
+                  }
+                  finally
+                  {
+                      startButton.Enabled = true;
+                  }
               }
           }
-          EOF
+          '@ | Set-Content MainForm.cs -Encoding UTF8
 
-      - name: Publish maker
-        run: dotnet publish maker/VideoExeMaker.csproj -c Release -r win-x64 -o out_maker
+      - name: Build standalone EXE
+        shell: pwsh
+        run: |
+          dotnet publish DrAhmadWebsiteCopier/DrAhmadWebsiteCopier.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o publish
 
-      - name: Release
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrAhmad-Website-Copier-Windows
+          path: publish/DrAhmadWebsiteCopier.exe
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: maker-${{ github.run_number }}
-          files: out_maker/VideoExeMaker.exe
+          tag_name: website-copier-${{ github.run_number }}
+          name: Dr.Ahmad Website Copier
+          files: publish/DrAhmadWebsiteCopier.exe
+          generate_release_notes: true
