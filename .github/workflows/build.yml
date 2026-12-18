@@ -26,7 +26,7 @@ jobs:
 
       - name: Create project files
         run: |
-          mkdir -p app/src/main/java/com/ajam/keyboard app/src/main/res/xml app/src/main/res/drawable
+          mkdir -p app/src/main/java/com/ajam/keyboard app/src/main/res/xml app/src/main/res/drawable app/src/main/res/values
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -68,14 +68,32 @@ jobs:
                   applicationId "com.ajam.keyboard"
                   minSdk 21
                   targetSdk 34
-                  versionCode 2
-                  versionName "2.0"
+                  versionCode 3
+                  versionName "3.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
                   targetCompatibility JavaVersion.VERSION_17
               }
           }
+          EOF
+
+          cat > app/src/main/res/values/strings.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="access_desc">Ajam Keyboard auto-send: presses the Send button in chats.</string>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/xml/accessibility.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:description="@string/access_desc"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="100" />
           EOF
 
           cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF'
@@ -117,6 +135,18 @@ jobs:
                           android:name="android.view.im"
                           android:resource="@xml/method" />
                   </service>
+                  <service
+                      android:name=".AjamAccess"
+                      android:label="Ajam Auto Send"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility" />
+                  </service>
               </application>
           </manifest>
           EOF
@@ -124,6 +154,87 @@ jobs:
           cat > app/src/main/res/xml/method.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <input-method xmlns:android="http://schemas.android.com/apk/res/android" />
+          EOF
+
+          cat > app/src/main/java/com/ajam/keyboard/AjamAccess.java <<'EOF'
+          package com.ajam.keyboard;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.view.accessibility.AccessibilityEvent;
+          import android.view.accessibility.AccessibilityNodeInfo;
+
+          public class AjamAccess extends AccessibilityService {
+              public static AjamAccess inst;
+
+              @Override
+              protected void onServiceConnected() {
+                  super.onServiceConnected();
+                  inst = this;
+              }
+
+              @Override
+              public boolean onUnbind(android.content.Intent intent) {
+                  inst = null;
+                  return super.onUnbind(intent);
+              }
+
+              @Override
+              public void onDestroy() {
+                  inst = null;
+                  super.onDestroy();
+              }
+
+              @Override
+              public void onAccessibilityEvent(AccessibilityEvent event) { }
+
+              @Override
+              public void onInterrupt() { }
+
+              public static boolean send() {
+                  if (inst == null) return false;
+                  return inst.doSend();
+              }
+
+              boolean doSend() {
+                  AccessibilityNodeInfo root = getRootInActiveWindow();
+                  if (root == null) return false;
+                  AccessibilityNodeInfo n = find(root, 0);
+                  if (n == null) return false;
+                  return clickUp(n);
+              }
+
+              boolean match(AccessibilityNodeInfo n) {
+                  if (n.isEditable()) return false;
+                  String d = n.getContentDescription() != null ? n.getContentDescription().toString().toLowerCase() : "";
+                  String id = n.getViewIdResourceName() != null ? n.getViewIdResourceName().toLowerCase() : "";
+                  String cls = n.getClassName() != null ? n.getClassName().toString() : "";
+                  String tx = "";
+                  if (cls.contains("Button") && n.getText() != null) tx = n.getText().toString().toLowerCase();
+                  String all = d + "|" + id + "|" + tx;
+                  return all.contains("send") || all.contains("إرسال") || all.contains("ارسال");
+              }
+
+              AccessibilityNodeInfo find(AccessibilityNodeInfo n, int depth) {
+                  if (n == null || depth > 30) return null;
+                  if (n.isEnabled() && match(n)) return n;
+                  for (int i = 0; i < n.getChildCount(); i++) {
+                      AccessibilityNodeInfo r = find(n.getChild(i), depth + 1);
+                      if (r != null) return r;
+                  }
+                  return null;
+              }
+
+              boolean clickUp(AccessibilityNodeInfo n) {
+                  AccessibilityNodeInfo c = n;
+                  for (int i = 0; i < 5 && c != null; i++) {
+                      if (c.isClickable()) {
+                          return c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                      }
+                      c = c.getParent();
+                  }
+                  return false;
+              }
+          }
           EOF
 
           cat > app/src/main/java/com/ajam/keyboard/MainActivity.java <<'EOF'
@@ -235,7 +346,7 @@ jobs:
                       }
                   }));
 
-                  l.addView(label("التفعيل", 15, 0xFFE2E8F0));
+                  l.addView(label("التفعيل (مرة وحدة)", 15, 0xFFE2E8F0));
                   l.addView(mk("1) تفعيل الكيبورد", 0xFF2563EB, new View.OnClickListener() {
                       public void onClick(View v) {
                           startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
@@ -244,6 +355,11 @@ jobs:
                   l.addView(mk("2) اختيار الكيبورد", 0xFF7C3AED, new View.OnClickListener() {
                       public void onClick(View v) {
                           ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
+                      }
+                  }));
+                  l.addView(mk("3) تفعيل خدمة الإرسال", 0xFFEA580C, new View.OnClickListener() {
+                      public void onClick(View v) {
+                          startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
                       }
                   }));
 
@@ -300,6 +416,12 @@ jobs:
               TextView info;
               SharedPreferences sp;
 
+              final Runnable sendTask = new Runnable() {
+                  public void run() {
+                      sendMessage();
+                  }
+              };
+
               final Runnable runner = new Runnable() {
                   public void run() {
                       if (!auto) return;
@@ -311,9 +433,9 @@ jobs:
                       }
                       ic.commitText(lines.get(idx), 1);
                       idx++;
-                      sendEnter();
                       updateInfo();
-                      h.postDelayed(this, delay);
+                      h.postDelayed(sendTask, 300);
+                      h.postDelayed(this, delay + 300);
                   }
               };
 
@@ -398,7 +520,14 @@ jobs:
               void stopAuto() {
                   auto = false;
                   h.removeCallbacks(runner);
+                  h.removeCallbacks(sendTask);
                   styleAuto();
+              }
+
+              // Try: click the app's Send button (accessibility), then editor action, then Enter.
+              void sendMessage() {
+                  if (AjamAccess.send()) return;
+                  sendEnter();
               }
 
               void sendEnter() {
@@ -492,7 +621,6 @@ jobs:
               void render() {
                   root.removeAllViews();
 
-                  // Top control row
                   LinearLayout c = row();
                   autoBtn = btn("▶ Auto", 2.3f, GREEN, new View.OnClickListener() {
                       public void onClick(View v) {
@@ -530,14 +658,12 @@ jobs:
                   }));
                   updateInfo();
 
-                  // Numbers
                   LinearLayout n = row();
                   String nums = "1234567890";
                   for (int i = 0; i < nums.length(); i++) {
                       n.addView(charKey(String.valueOf(nums.charAt(i))));
                   }
 
-                  // Letters or symbols
                   String[] set = mode == 0 ? AR : (mode == 1 ? EN : SY);
                   for (int r = 0; r < 3; r++) {
                       LinearLayout lr = row();
@@ -558,7 +684,6 @@ jobs:
                       if (r == 2) lr.addView(delBtn(1.4f));
                   }
 
-                  // Bottom row
                   LinearLayout b = row();
                   b.addView(btn(mode == 2 ? "ABC" : "123", 1.4f, SPECIAL, new View.OnClickListener() {
                       public void onClick(View v) {
@@ -575,7 +700,7 @@ jobs:
                   }));
                   b.addView(charKey(mode == 0 ? "؟" : "."));
                   b.addView(btn("↵", 1.5f, BLUE, new View.OnClickListener() {
-                      public void onClick(View v) { sendEnter(); }
+                      public void onClick(View v) { sendMessage(); }
                   }));
               }
 
@@ -589,7 +714,13 @@ jobs:
           EOF
 
       - name: Build APK
-        run: gradle assembleDebug --no-daemon
+        run: |
+          for i in 1 2 3; do
+            gradle assembleDebug --no-daemon --refresh-dependencies && exit 0
+            echo "Retry $i failed, waiting..."
+            sleep 20
+          done
+          exit 1
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
