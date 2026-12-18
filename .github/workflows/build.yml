@@ -1,70 +1,495 @@
-
-name: Build Dr.Ahmad Digital Forensics
-
+name: Build Keyboard APK
 on:
-  workflow_dispatch:
   push:
-    branches: [ main, master ]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: windows-latest
-
+    runs-on: ubuntu-latest
     steps:
-      - name: Download repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - uses: actions/setup-java@v4
         with:
-          dotnet-version: 8.0.x
+          distribution: temurin
+          java-version: '17'
 
-      - name: Extract project ZIP
-        shell: pwsh
-        run: |
-          $zip = Get-ChildItem -Recurse -Filter "DrAhmad-Digital-Forensics-Project.zip" | Select-Object -First 1
-          if (-not $zip) { throw "Project ZIP not found" }
-          Expand-Archive $zip.FullName "$env:GITHUB_WORKSPACE/extracted" -Force
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
 
-      - name: Locate project
-        shell: pwsh
-        run: |
-          $project = Get-ChildItem "$env:GITHUB_WORKSPACE/extracted" -Recurse -Filter "*.csproj" | Select-Object -First 1
-          if (-not $project) { throw "C# project not found" }
-          "PROJECT_FILE=$($project.FullName)" >> $env:GITHUB_ENV
-          "PROJECT_DIR=$($project.Directory.FullName)" >> $env:GITHUB_ENV
+      - name: Accept licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
 
-      - name: Add missing System.IO imports
-        shell: pwsh
+      - name: Create project files
         run: |
-          $files = @(
-            "Services/DatabaseService.cs",
-            "Services/ReportService.cs",
-            "Services/MetadataService.cs",
-            "ViewModels/MainViewModel.cs",
-            "MainWindow.xaml.cs"
-          )
-          foreach ($file in $files) {
-            $path = Join-Path $env:PROJECT_DIR $file
-            if (Test-Path $path) {
-              $content = Get-Content $path -Raw
-              if ($content -notmatch 'using System\.IO;') {
-                Set-Content $path ("using System.IO;`r`n" + $content)
+          mkdir -p app/src/main/java/com/ajam/keyboard app/src/main/res/xml
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
               }
-            }
           }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "AjamKeyboard"
+          include ':app'
+          EOF
 
-      - name: Restore
-        run: dotnet restore "$env:PROJECT_FILE"
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+          }
+          EOF
 
-      - name: Build EXE
-        run: dotnet publish "$env:PROJECT_FILE" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o "$env:GITHUB_WORKSPACE/publish"
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          EOF
 
-      - name: Upload EXE
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.ajam.keyboard'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.ajam.keyboard"
+                  minSdk 21
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:label="Ajam Keyboard"
+                  android:theme="@android:style/Theme.Material.Light">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".AjamIME"
+                      android:label="Ajam Keyboard"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_INPUT_METHOD">
+                      <intent-filter>
+                          <action android:name="android.view.InputMethod" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.view.im"
+                          android:resource="@xml/method" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/xml/method.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <input-method xmlns:android="http://schemas.android.com/apk/res/android" />
+          EOF
+
+          cat > app/src/main/java/com/ajam/keyboard/MainActivity.java <<'EOF'
+          package com.ajam.keyboard;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.text.InputType;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.inputmethod.InputMethodManager;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  final SharedPreferences sp = getSharedPreferences("p", 0);
+                  int pad = (int) (16 * getResources().getDisplayMetrics().density);
+
+                  ScrollView sv = new ScrollView(this);
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setPadding(pad, pad, pad, pad);
+                  l.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                  sv.addView(l);
+
+                  TextView t = new TextView(this);
+                  t.setText("كيبورد عربي / English مع إرسال تلقائي\n\n1) الصق النص هنا (كل سطر = رسالة)\n2) اختر السرعة بالملي ثانية\n3) احفظ، فعّل الكيبورد، واختره\n4) افتح المحادثة واضغط زر Auto في الكيبورد");
+                  t.setTextSize(16);
+                  l.addView(t);
+
+                  final EditText et = new EditText(this);
+                  et.setHint("اكتب أو الصق الأسطر هنا");
+                  et.setMinLines(8);
+                  et.setGravity(Gravity.TOP | Gravity.START);
+                  et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                  et.setText(sp.getString("text", ""));
+                  l.addView(et);
+
+                  TextView st = new TextView(this);
+                  st.setText("السرعة (ملي ثانية بين كل رسالة):");
+                  l.addView(st);
+
+                  final EditText sd = new EditText(this);
+                  sd.setInputType(InputType.TYPE_CLASS_NUMBER);
+                  sd.setText(String.valueOf(sp.getInt("delay", 1000)));
+                  l.addView(sd);
+
+                  Button save = new Button(this);
+                  save.setText("حفظ");
+                  save.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          int d = 1000;
+                          try { d = Integer.parseInt(sd.getText().toString().trim()); } catch (Exception e) {}
+                          if (d < 50) d = 50;
+                          sp.edit().putString("text", et.getText().toString()).putInt("delay", d).apply();
+                          Toast.makeText(MainActivity.this, "تم الحفظ", Toast.LENGTH_SHORT).show();
+                      }
+                  });
+                  l.addView(save);
+
+                  Button en = new Button(this);
+                  en.setText("1) تفعيل الكيبورد");
+                  en.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+                      }
+                  });
+                  l.addView(en);
+
+                  Button pk = new Button(this);
+                  pk.setText("2) اختيار الكيبورد");
+                  pk.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
+                      }
+                  });
+                  l.addView(pk);
+
+                  setContentView(sv);
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/ajam/keyboard/AjamIME.java <<'EOF'
+          package com.ajam.keyboard;
+
+          import android.content.SharedPreferences;
+          import android.graphics.drawable.GradientDrawable;
+          import android.inputmethodservice.InputMethodService;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.view.Gravity;
+          import android.view.KeyEvent;
+          import android.view.View;
+          import android.view.inputmethod.EditorInfo;
+          import android.view.inputmethod.InputConnection;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class AjamIME extends InputMethodService {
+              boolean arabic = true, shift = false, auto = false;
+              int delay = 1000, idx = 0;
+              List<String> lines = new ArrayList<String>();
+              Handler h = new Handler(Looper.getMainLooper());
+              EditorInfo ei;
+              LinearLayout root;
+              Button autoBtn;
+              TextView info;
+              SharedPreferences sp;
+
+              static final String[] AR = {"ضصثقفغعهخحجد", "شسيبلاتنمكط", "ئءؤرىةوزظذ"};
+              static final String[] EN = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+
+              final Runnable runner = new Runnable() {
+                  public void run() {
+                      if (!auto) return;
+                      InputConnection ic = getCurrentInputConnection();
+                      if (ic == null || idx >= lines.size()) {
+                          stopAuto();
+                          info.setText("انتهى ✔");
+                          return;
+                      }
+                      ic.commitText(lines.get(idx), 1);
+                      idx++;
+                      sendEnter();
+                      updateInfo();
+                      h.postDelayed(this, delay);
+                  }
+              };
+
+              int dp(int v) {
+                  return (int) (v * getResources().getDisplayMetrics().density);
+              }
+
+              @Override
+              public View onCreateInputView() {
+                  sp = getSharedPreferences("p", 0);
+                  root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(0xFF263238);
+                  root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                  root.setPadding(dp(2), dp(4), dp(2), dp(4));
+                  load();
+                  render();
+                  return root;
+              }
+
+              @Override
+              public void onStartInputView(EditorInfo info2, boolean restarting) {
+                  super.onStartInputView(info2, restarting);
+                  ei = info2;
+                  if (!auto) load();
+                  if (info != null) updateInfo();
+              }
+
+              @Override
+              public void onFinishInputView(boolean finishingInput) {
+                  super.onFinishInputView(finishingInput);
+              }
+
+              void load() {
+                  if (sp == null) sp = getSharedPreferences("p", 0);
+                  delay = sp.getInt("delay", 1000);
+                  lines.clear();
+                  String t = sp.getString("text", "");
+                  for (String s : t.split("\n")) {
+                      if (s.trim().length() > 0) lines.add(s.trim());
+                  }
+              }
+
+              void updateInfo() {
+                  if (info != null) info.setText(idx + "/" + lines.size() + "  " + delay + "ms");
+              }
+
+              void startAuto() {
+                  load();
+                  if (lines.isEmpty()) {
+                      info.setText("افتح التطبيق والصق النص");
+                      return;
+                  }
+                  idx = 0;
+                  auto = true;
+                  autoBtn.setText("⏹ Stop");
+                  h.post(runner);
+              }
+
+              void stopAuto() {
+                  auto = false;
+                  h.removeCallbacks(runner);
+                  if (autoBtn != null) autoBtn.setText("▶ Auto");
+              }
+
+              void sendEnter() {
+                  InputConnection ic = getCurrentInputConnection();
+                  if (ic == null) return;
+                  int opts = ei != null ? ei.imeOptions : 0;
+                  int a = opts & EditorInfo.IME_MASK_ACTION;
+                  boolean noAct = (opts & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0;
+                  if (!noAct && (a == EditorInfo.IME_ACTION_SEND || a == EditorInfo.IME_ACTION_GO
+                          || a == EditorInfo.IME_ACTION_SEARCH || a == EditorInfo.IME_ACTION_DONE)) {
+                      ic.performEditorAction(a);
+                  } else {
+                      sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+                  }
+              }
+
+              void commit(String s) {
+                  InputConnection ic = getCurrentInputConnection();
+                  if (ic != null) ic.commitText(s, 1);
+              }
+
+              Button btn(String label, float w, View.OnClickListener c) {
+                  Button b = new Button(this);
+                  b.setText(label);
+                  b.setAllCaps(false);
+                  b.setTextColor(0xFFFFFFFF);
+                  b.setTextSize(16);
+                  b.setMinWidth(0);
+                  b.setMinimumWidth(0);
+                  b.setPadding(0, 0, 0, 0);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(0xFF455A64);
+                  g.setCornerRadius(dp(6));
+                  b.setBackground(g);
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), w);
+                  p.setMargins(dp(2), dp(2), dp(2), dp(2));
+                  b.setLayoutParams(p);
+                  b.setOnClickListener(c);
+                  return b;
+              }
+
+              LinearLayout row() {
+                  LinearLayout r = new LinearLayout(this);
+                  r.setOrientation(LinearLayout.HORIZONTAL);
+                  r.setGravity(Gravity.CENTER);
+                  root.addView(r, new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                  return r;
+              }
+
+              void render() {
+                  root.removeAllViews();
+
+                  // Control row
+                  LinearLayout c = row();
+                  autoBtn = btn(auto ? "⏹ Stop" : "▶ Auto", 2.2f, new View.OnClickListener() {
+                      public void onClick(View v) {
+                          if (auto) stopAuto(); else startAuto();
+                      }
+                  });
+                  autoBtn.setBackgroundColor(0xFF2E7D32);
+                  c.addView(autoBtn);
+                  c.addView(btn("−", 1f, new View.OnClickListener() {
+                      public void onClick(View v) {
+                          delay = Math.max(50, delay - 100);
+                          sp.edit().putInt("delay", delay).apply();
+                          updateInfo();
+                      }
+                  }));
+                  info = new TextView(this);
+                  info.setTextColor(0xFFFFFFFF);
+                  info.setGravity(Gravity.CENTER);
+                  info.setTextSize(13);
+                  LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, dp(44), 2.6f);
+                  c.addView(info, ip);
+                  c.addView(btn("+", 1f, new View.OnClickListener() {
+                      public void onClick(View v) {
+                          delay = delay + 100;
+                          sp.edit().putInt("delay", delay).apply();
+                          updateInfo();
+                      }
+                  }));
+                  c.addView(btn(arabic ? "EN" : "عر", 1.2f, new View.OnClickListener() {
+                      public void onClick(View v) {
+                          arabic = !arabic;
+                          shift = false;
+                          render();
+                      }
+                  }));
+                  updateInfo();
+
+                  // Numbers
+                  LinearLayout n = row();
+                  String nums = "1234567890";
+                  for (int i = 0; i < nums.length(); i++) {
+                      final String ch = String.valueOf(nums.charAt(i));
+                      n.addView(btn(ch, 1f, new View.OnClickListener() {
+                          public void onClick(View v) { commit(ch); }
+                      }));
+                  }
+
+                  // Letters
+                  String[] set = arabic ? AR : EN;
+                  for (int r = 0; r < 3; r++) {
+                      LinearLayout lr = row();
+                      if (r == 2 && !arabic) {
+                          lr.addView(btn(shift ? "⬆" : "⇧", 1.4f, new View.OnClickListener() {
+                              public void onClick(View v) {
+                                  shift = !shift;
+                                  render();
+                              }
+                          }));
+                      }
+                      String letters = set[r];
+                      for (int i = 0; i < letters.length(); i++) {
+                          String ch = String.valueOf(letters.charAt(i));
+                          if (!arabic && shift) ch = ch.toUpperCase();
+                          final String out = ch;
+                          lr.addView(btn(ch, 1f, new View.OnClickListener() {
+                              public void onClick(View v) {
+                                  commit(out);
+                                  if (shift) {
+                                      shift = false;
+                                      render();
+                                  }
+                              }
+                          }));
+                      }
+                      if (r == 2) {
+                          lr.addView(btn("⌫", 1.4f, new View.OnClickListener() {
+                              public void onClick(View v) {
+                                  sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                              }
+                          }));
+                      }
+                  }
+
+                  // Bottom row
+                  LinearLayout b = row();
+                  final String comma = arabic ? "،" : ",";
+                  b.addView(btn(comma, 1f, new View.OnClickListener() {
+                      public void onClick(View v) { commit(comma); }
+                  }));
+                  b.addView(btn(arabic ? "؟" : "?", 1f, new View.OnClickListener() {
+                      public void onClick(View v) { commit(arabic ? "؟" : "?"); }
+                  }));
+                  b.addView(btn(arabic ? "عربي" : "English", 4f, new View.OnClickListener() {
+                      public void onClick(View v) { commit(" "); }
+                  }));
+                  b.addView(btn(".", 1f, new View.OnClickListener() {
+                      public void onClick(View v) { commit("."); }
+                  }));
+                  b.addView(btn("↵", 1.5f, new View.OnClickListener() {
+                      public void onClick(View v) { sendEnter(); }
+                  }));
+              }
+
+              @Override
+              public void onDestroy() {
+                  stopAuto();
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DrAhmad-Digital-Forensics-Windows
-          path: publish/
+          name: keyboard-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Keyboard v${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk
