@@ -26,7 +26,7 @@ jobs:
 
       - name: Create project files
         run: |
-          mkdir -p app/src/main/java/com/ajam/keyboard app/src/main/res/xml
+          mkdir -p app/src/main/java/com/ajam/keyboard app/src/main/res/xml app/src/main/res/drawable
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -68,8 +68,8 @@ jobs:
                   applicationId "com.ajam.keyboard"
                   minSdk 21
                   targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
+                  versionCode 2
+                  versionName "2.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -78,13 +78,28 @@ jobs:
           }
           EOF
 
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path android:fillColor="#2563EB" android:pathData="M0,0h108v108h-108z" />
+              <path android:fillColor="#FFFFFF" android:pathData="M24,36h60a8,8 0 0 1 8,8v22a8,8 0 0 1 -8,8h-60a8,8 0 0 1 -8,-8v-22a8,8 0 0 1 8,-8z" />
+              <path android:fillColor="#2563EB" android:pathData="M26,46h8v8h-8z M40,46h8v8h-8z M54,46h8v8h-8z M68,46h8v8h-8z M34,60h40v6h-40z" />
+          </vector>
+          EOF
+
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <application
                   android:label="Ajam Keyboard"
-                  android:theme="@android:style/Theme.Material.Light">
-                  <activity android:name=".MainActivity" android:exported="true">
+                  android:icon="@drawable/ic_launcher"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -117,11 +132,13 @@ jobs:
           import android.app.Activity;
           import android.content.Intent;
           import android.content.SharedPreferences;
+          import android.graphics.drawable.GradientDrawable;
           import android.os.Bundle;
           import android.provider.Settings;
           import android.text.InputType;
           import android.view.Gravity;
           import android.view.View;
+          import android.view.ViewGroup;
           import android.view.inputmethod.InputMethodManager;
           import android.widget.Button;
           import android.widget.EditText;
@@ -131,44 +148,84 @@ jobs:
           import android.widget.Toast;
 
           public class MainActivity extends Activity {
+              int dp(int v) {
+                  return (int) (v * getResources().getDisplayMetrics().density);
+              }
+
+              GradientDrawable rect(int color, int radius) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color);
+                  g.setCornerRadius(radius);
+                  return g;
+              }
+
+              Button mk(String text, int color, View.OnClickListener l) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setAllCaps(false);
+                  b.setTextColor(0xFFFFFFFF);
+                  b.setTextSize(16);
+                  b.setBackground(rect(color, dp(14)));
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+                  p.topMargin = dp(10);
+                  b.setLayoutParams(p);
+                  b.setOnClickListener(l);
+                  return b;
+              }
+
+              TextView label(String text, int size, int color) {
+                  TextView t = new TextView(this);
+                  t.setText(text);
+                  t.setTextSize(size);
+                  t.setTextColor(color);
+                  t.setPadding(0, dp(12), 0, dp(4));
+                  return t;
+              }
+
+              EditText field(String hint) {
+                  EditText e = new EditText(this);
+                  e.setHint(hint);
+                  e.setHintTextColor(0xFF64748B);
+                  e.setTextColor(0xFFF8FAFC);
+                  e.setBackground(rect(0xFF1E293B, dp(12)));
+                  e.setPadding(dp(14), dp(12), dp(14), dp(12));
+                  e.setGravity(Gravity.TOP | Gravity.START);
+                  return e;
+              }
+
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
+                  getWindow().setStatusBarColor(0xFF0F172A);
+                  getWindow().setNavigationBarColor(0xFF0F172A);
                   final SharedPreferences sp = getSharedPreferences("p", 0);
-                  int pad = (int) (16 * getResources().getDisplayMetrics().density);
 
                   ScrollView sv = new ScrollView(this);
+                  sv.setBackgroundColor(0xFF0F172A);
                   LinearLayout l = new LinearLayout(this);
                   l.setOrientation(LinearLayout.VERTICAL);
-                  l.setPadding(pad, pad, pad, pad);
+                  l.setPadding(dp(18), dp(28), dp(18), dp(28));
                   l.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
                   sv.addView(l);
 
-                  TextView t = new TextView(this);
-                  t.setText("كيبورد عربي / English مع إرسال تلقائي\n\n1) الصق النص هنا (كل سطر = رسالة)\n2) اختر السرعة بالملي ثانية\n3) احفظ، فعّل الكيبورد، واختره\n4) افتح المحادثة واضغط زر Auto في الكيبورد");
-                  t.setTextSize(16);
-                  l.addView(t);
+                  l.addView(label("⌨ Ajam Keyboard", 26, 0xFFFFFFFF));
+                  l.addView(label("كيبورد عربي / English مع إرسال تلقائي للأسطر", 14, 0xFF94A3B8));
 
-                  final EditText et = new EditText(this);
-                  et.setHint("اكتب أو الصق الأسطر هنا");
+                  l.addView(label("النص (كل سطر = رسالة)", 15, 0xFFE2E8F0));
+                  final EditText et = field("الصق الأسطر هنا");
                   et.setMinLines(8);
-                  et.setGravity(Gravity.TOP | Gravity.START);
                   et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
                   et.setText(sp.getString("text", ""));
                   l.addView(et);
 
-                  TextView st = new TextView(this);
-                  st.setText("السرعة (ملي ثانية بين كل رسالة):");
-                  l.addView(st);
-
-                  final EditText sd = new EditText(this);
+                  l.addView(label("السرعة (ملي ثانية بين كل رسالة)", 15, 0xFFE2E8F0));
+                  final EditText sd = field("1000");
                   sd.setInputType(InputType.TYPE_CLASS_NUMBER);
                   sd.setText(String.valueOf(sp.getInt("delay", 1000)));
                   l.addView(sd);
 
-                  Button save = new Button(this);
-                  save.setText("حفظ");
-                  save.setOnClickListener(new View.OnClickListener() {
+                  l.addView(mk("💾 حفظ", 0xFF16A34A, new View.OnClickListener() {
                       public void onClick(View v) {
                           int d = 1000;
                           try { d = Integer.parseInt(sd.getText().toString().trim()); } catch (Exception e) {}
@@ -176,26 +233,24 @@ jobs:
                           sp.edit().putString("text", et.getText().toString()).putInt("delay", d).apply();
                           Toast.makeText(MainActivity.this, "تم الحفظ", Toast.LENGTH_SHORT).show();
                       }
-                  });
-                  l.addView(save);
+                  }));
 
-                  Button en = new Button(this);
-                  en.setText("1) تفعيل الكيبورد");
-                  en.setOnClickListener(new View.OnClickListener() {
+                  l.addView(label("التفعيل", 15, 0xFFE2E8F0));
+                  l.addView(mk("1) تفعيل الكيبورد", 0xFF2563EB, new View.OnClickListener() {
                       public void onClick(View v) {
                           startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
                       }
-                  });
-                  l.addView(en);
-
-                  Button pk = new Button(this);
-                  pk.setText("2) اختيار الكيبورد");
-                  pk.setOnClickListener(new View.OnClickListener() {
+                  }));
+                  l.addView(mk("2) اختيار الكيبورد", 0xFF7C3AED, new View.OnClickListener() {
                       public void onClick(View v) {
                           ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
                       }
-                  });
-                  l.addView(pk);
+                  }));
+
+                  l.addView(label("جرّب الكيبورد هنا", 15, 0xFFE2E8F0));
+                  EditText test = field("اضغط هنا للتجربة");
+                  test.setMinLines(2);
+                  l.addView(test);
 
                   setContentView(sv);
               }
@@ -207,11 +262,14 @@ jobs:
 
           import android.content.SharedPreferences;
           import android.graphics.drawable.GradientDrawable;
+          import android.graphics.drawable.StateListDrawable;
           import android.inputmethodservice.InputMethodService;
           import android.os.Handler;
           import android.os.Looper;
           import android.view.Gravity;
+          import android.view.HapticFeedbackConstants;
           import android.view.KeyEvent;
+          import android.view.MotionEvent;
           import android.view.View;
           import android.view.inputmethod.EditorInfo;
           import android.view.inputmethod.InputConnection;
@@ -223,7 +281,16 @@ jobs:
           import java.util.List;
 
           public class AjamIME extends InputMethodService {
-              boolean arabic = true, shift = false, auto = false;
+              static final int BG = 0xFF11141B, KEY = 0xFF2A2F3B, KEY_DOWN = 0xFF4B5568, SPECIAL = 0xFF3B4252,
+                      GREEN = 0xFF16A34A, RED = 0xFFDC2626, BLUE = 0xFF2563EB, WHITE = 0xFFF8FAFC, MUTED = 0xFF94A3B8;
+
+              static final String[] AR = {"ضصثقفغعهخحج", "شسيبلاتنمكط", "ئءؤرىةوزظذد"};
+              static final String[] EN = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+              static final String[] SY = {"@#$%&-+()/", "*\"':;!?~_=", "<>[]{}\\|^`"};
+
+              int mode = 0; // 0 = Arabic, 1 = English, 2 = Symbols
+              int lastLang = 0;
+              boolean shift = false, auto = false;
               int delay = 1000, idx = 0;
               List<String> lines = new ArrayList<String>();
               Handler h = new Handler(Looper.getMainLooper());
@@ -233,16 +300,13 @@ jobs:
               TextView info;
               SharedPreferences sp;
 
-              static final String[] AR = {"ضصثقفغعهخحجد", "شسيبلاتنمكط", "ئءؤرىةوزظذ"};
-              static final String[] EN = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
-
               final Runnable runner = new Runnable() {
                   public void run() {
                       if (!auto) return;
                       InputConnection ic = getCurrentInputConnection();
                       if (ic == null || idx >= lines.size()) {
                           stopAuto();
-                          info.setText("انتهى ✔");
+                          if (info != null) info.setText("انتهى ✔");
                           return;
                       }
                       ic.commitText(lines.get(idx), 1);
@@ -253,8 +317,29 @@ jobs:
                   }
               };
 
+              final Runnable delRunner = new Runnable() {
+                  public void run() {
+                      sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                      h.postDelayed(this, 60);
+                  }
+              };
+
               int dp(int v) {
                   return (int) (v * getResources().getDisplayMetrics().density);
+              }
+
+              GradientDrawable shape(int color) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color);
+                  g.setCornerRadius(dp(9));
+                  return g;
+              }
+
+              StateListDrawable keyBg(int color) {
+                  StateListDrawable s = new StateListDrawable();
+                  s.addState(new int[]{android.R.attr.state_pressed}, shape(KEY_DOWN));
+                  s.addState(new int[]{}, shape(color));
+                  return s;
               }
 
               @Override
@@ -262,9 +347,9 @@ jobs:
                   sp = getSharedPreferences("p", 0);
                   root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
-                  root.setBackgroundColor(0xFF263238);
+                  root.setBackgroundColor(BG);
                   root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-                  root.setPadding(dp(2), dp(4), dp(2), dp(4));
+                  root.setPadding(dp(3), dp(6), dp(3), dp(8));
                   load();
                   render();
                   return root;
@@ -275,12 +360,7 @@ jobs:
                   super.onStartInputView(info2, restarting);
                   ei = info2;
                   if (!auto) load();
-                  if (info != null) updateInfo();
-              }
-
-              @Override
-              public void onFinishInputView(boolean finishingInput) {
-                  super.onFinishInputView(finishingInput);
+                  updateInfo();
               }
 
               void load() {
@@ -294,7 +374,13 @@ jobs:
               }
 
               void updateInfo() {
-                  if (info != null) info.setText(idx + "/" + lines.size() + "  " + delay + "ms");
+                  if (info != null) info.setText(idx + "/" + lines.size() + "  •  " + delay + " ms");
+              }
+
+              void styleAuto() {
+                  if (autoBtn == null) return;
+                  autoBtn.setText(auto ? "⏹ Stop" : "▶ Auto");
+                  autoBtn.setBackground(keyBg(auto ? RED : GREEN));
               }
 
               void startAuto() {
@@ -305,14 +391,14 @@ jobs:
                   }
                   idx = 0;
                   auto = true;
-                  autoBtn.setText("⏹ Stop");
+                  styleAuto();
                   h.post(runner);
               }
 
               void stopAuto() {
                   auto = false;
                   h.removeCallbacks(runner);
-                  if (autoBtn != null) autoBtn.setText("▶ Auto");
+                  styleAuto();
               }
 
               void sendEnter() {
@@ -334,23 +420,51 @@ jobs:
                   if (ic != null) ic.commitText(s, 1);
               }
 
-              Button btn(String label, float w, View.OnClickListener c) {
+              Button btn(String label, float w, int color, final View.OnClickListener c) {
                   Button b = new Button(this);
                   b.setText(label);
                   b.setAllCaps(false);
-                  b.setTextColor(0xFFFFFFFF);
-                  b.setTextSize(16);
+                  b.setTextColor(WHITE);
+                  b.setTextSize(18);
                   b.setMinWidth(0);
                   b.setMinimumWidth(0);
+                  b.setMinHeight(0);
+                  b.setMinimumHeight(0);
                   b.setPadding(0, 0, 0, 0);
-                  GradientDrawable g = new GradientDrawable();
-                  g.setColor(0xFF455A64);
-                  g.setCornerRadius(dp(6));
-                  b.setBackground(g);
-                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), w);
-                  p.setMargins(dp(2), dp(2), dp(2), dp(2));
+                  b.setStateListAnimator(null);
+                  b.setBackground(keyBg(color));
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), w);
+                  p.setMargins(dp(2), dp(3), dp(2), dp(3));
                   b.setLayoutParams(p);
-                  b.setOnClickListener(c);
+                  b.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                          c.onClick(v);
+                      }
+                  });
+                  return b;
+              }
+
+              Button delBtn(float w) {
+                  Button b = btn("⌫", w, SPECIAL, new View.OnClickListener() {
+                      public void onClick(View v) { }
+                  });
+                  b.setOnClickListener(null);
+                  b.setOnTouchListener(new View.OnTouchListener() {
+                      public boolean onTouch(View v, MotionEvent e) {
+                          int a = e.getAction();
+                          if (a == MotionEvent.ACTION_DOWN) {
+                              v.setPressed(true);
+                              v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                              sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                              h.postDelayed(delRunner, 400);
+                          } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                              v.setPressed(false);
+                              h.removeCallbacks(delRunner);
+                          }
+                          return true;
+                      }
+                  });
                   return b;
               }
 
@@ -363,19 +477,31 @@ jobs:
                   return r;
               }
 
+              Button charKey(final String ch) {
+                  return btn(ch, 1f, KEY, new View.OnClickListener() {
+                      public void onClick(View v) {
+                          commit(ch);
+                          if (shift) {
+                              shift = false;
+                              render();
+                          }
+                      }
+                  });
+              }
+
               void render() {
                   root.removeAllViews();
 
-                  // Control row
+                  // Top control row
                   LinearLayout c = row();
-                  autoBtn = btn(auto ? "⏹ Stop" : "▶ Auto", 2.2f, new View.OnClickListener() {
+                  autoBtn = btn("▶ Auto", 2.3f, GREEN, new View.OnClickListener() {
                       public void onClick(View v) {
                           if (auto) stopAuto(); else startAuto();
                       }
                   });
-                  autoBtn.setBackgroundColor(0xFF2E7D32);
                   c.addView(autoBtn);
-                  c.addView(btn("−", 1f, new View.OnClickListener() {
+                  styleAuto();
+                  c.addView(btn("−", 1f, SPECIAL, new View.OnClickListener() {
                       public void onClick(View v) {
                           delay = Math.max(50, delay - 100);
                           sp.edit().putInt("delay", delay).apply();
@@ -383,21 +509,21 @@ jobs:
                       }
                   }));
                   info = new TextView(this);
-                  info.setTextColor(0xFFFFFFFF);
+                  info.setTextColor(MUTED);
                   info.setGravity(Gravity.CENTER);
                   info.setTextSize(13);
-                  LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, dp(44), 2.6f);
-                  c.addView(info, ip);
-                  c.addView(btn("+", 1f, new View.OnClickListener() {
+                  c.addView(info, new LinearLayout.LayoutParams(0, dp(46), 2.8f));
+                  c.addView(btn("+", 1f, SPECIAL, new View.OnClickListener() {
                       public void onClick(View v) {
                           delay = delay + 100;
                           sp.edit().putInt("delay", delay).apply();
                           updateInfo();
                       }
                   }));
-                  c.addView(btn(arabic ? "EN" : "عر", 1.2f, new View.OnClickListener() {
+                  c.addView(btn(mode == 0 ? "EN" : "عر", 1.2f, SPECIAL, new View.OnClickListener() {
                       public void onClick(View v) {
-                          arabic = !arabic;
+                          lastLang = (mode == 0) ? 1 : 0;
+                          mode = lastLang;
                           shift = false;
                           render();
                       }
@@ -408,18 +534,15 @@ jobs:
                   LinearLayout n = row();
                   String nums = "1234567890";
                   for (int i = 0; i < nums.length(); i++) {
-                      final String ch = String.valueOf(nums.charAt(i));
-                      n.addView(btn(ch, 1f, new View.OnClickListener() {
-                          public void onClick(View v) { commit(ch); }
-                      }));
+                      n.addView(charKey(String.valueOf(nums.charAt(i))));
                   }
 
-                  // Letters
-                  String[] set = arabic ? AR : EN;
+                  // Letters or symbols
+                  String[] set = mode == 0 ? AR : (mode == 1 ? EN : SY);
                   for (int r = 0; r < 3; r++) {
                       LinearLayout lr = row();
-                      if (r == 2 && !arabic) {
-                          lr.addView(btn(shift ? "⬆" : "⇧", 1.4f, new View.OnClickListener() {
+                      if (r == 2 && mode == 1) {
+                          lr.addView(btn(shift ? "⬆" : "⇧", 1.4f, shift ? BLUE : SPECIAL, new View.OnClickListener() {
                               public void onClick(View v) {
                                   shift = !shift;
                                   render();
@@ -429,43 +552,29 @@ jobs:
                       String letters = set[r];
                       for (int i = 0; i < letters.length(); i++) {
                           String ch = String.valueOf(letters.charAt(i));
-                          if (!arabic && shift) ch = ch.toUpperCase();
-                          final String out = ch;
-                          lr.addView(btn(ch, 1f, new View.OnClickListener() {
-                              public void onClick(View v) {
-                                  commit(out);
-                                  if (shift) {
-                                      shift = false;
-                                      render();
-                                  }
-                              }
-                          }));
+                          if (mode == 1 && shift) ch = ch.toUpperCase();
+                          lr.addView(charKey(ch));
                       }
-                      if (r == 2) {
-                          lr.addView(btn("⌫", 1.4f, new View.OnClickListener() {
-                              public void onClick(View v) {
-                                  sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
-                              }
-                          }));
-                      }
+                      if (r == 2) lr.addView(delBtn(1.4f));
                   }
 
                   // Bottom row
                   LinearLayout b = row();
-                  final String comma = arabic ? "،" : ",";
-                  b.addView(btn(comma, 1f, new View.OnClickListener() {
-                      public void onClick(View v) { commit(comma); }
+                  b.addView(btn(mode == 2 ? "ABC" : "123", 1.4f, SPECIAL, new View.OnClickListener() {
+                      public void onClick(View v) {
+                          if (mode == 2) mode = lastLang; else mode = 2;
+                          shift = false;
+                          render();
+                      }
                   }));
-                  b.addView(btn(arabic ? "؟" : "?", 1f, new View.OnClickListener() {
-                      public void onClick(View v) { commit(arabic ? "؟" : "?"); }
-                  }));
-                  b.addView(btn(arabic ? "عربي" : "English", 4f, new View.OnClickListener() {
+                  final String comma = mode == 0 ? "،" : ",";
+                  b.addView(charKey(comma));
+                  String spaceLabel = mode == 0 ? "عربي" : (mode == 1 ? "English" : "space");
+                  b.addView(btn(spaceLabel, 4f, KEY, new View.OnClickListener() {
                       public void onClick(View v) { commit(" "); }
                   }));
-                  b.addView(btn(".", 1f, new View.OnClickListener() {
-                      public void onClick(View v) { commit("."); }
-                  }));
-                  b.addView(btn("↵", 1.5f, new View.OnClickListener() {
+                  b.addView(charKey(mode == 0 ? "؟" : "."));
+                  b.addView(btn("↵", 1.5f, BLUE, new View.OnClickListener() {
                       public void onClick(View v) { sendEnter(); }
                   }));
               }
@@ -473,6 +582,7 @@ jobs:
               @Override
               public void onDestroy() {
                   stopAuto();
+                  h.removeCallbacks(delRunner);
                   super.onDestroy();
               }
           }
