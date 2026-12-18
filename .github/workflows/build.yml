@@ -68,8 +68,8 @@ jobs:
                   applicationId "com.ajam.keyboard"
                   minSdk 21
                   targetSdk 34
-                  versionCode 3
-                  versionName "3.0"
+                  versionCode 4
+                  versionName "4.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -89,9 +89,9 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
               android:description="@string/access_desc"
-              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
               android:accessibilityFeedbackType="feedbackGeneric"
-              android:accessibilityFlags="flagDefault"
+              android:accessibilityFlags="flagReportViewIds|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows"
               android:canRetrieveWindowContent="true"
               android:notificationTimeout="100" />
           EOF
@@ -162,6 +162,9 @@ jobs:
           import android.accessibilityservice.AccessibilityService;
           import android.view.accessibility.AccessibilityEvent;
           import android.view.accessibility.AccessibilityNodeInfo;
+          import android.view.accessibility.AccessibilityWindowInfo;
+
+          import java.util.List;
 
           public class AjamAccess extends AccessibilityService {
               public static AjamAccess inst;
@@ -192,31 +195,45 @@ jobs:
 
               public static boolean send() {
                   if (inst == null) return false;
-                  return inst.doSend();
+                  try {
+                      return inst.doSend();
+                  } catch (Exception e) {
+                      return false;
+                  }
               }
 
               boolean doSend() {
+                  List<AccessibilityWindowInfo> ws = getWindows();
+                  if (ws != null) {
+                      for (AccessibilityWindowInfo w : ws) {
+                          if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+                          AccessibilityNodeInfo r = w.getRoot();
+                          if (r == null) continue;
+                          AccessibilityNodeInfo n = find(r, 0);
+                          if (n != null && clickUp(n)) return true;
+                      }
+                  }
                   AccessibilityNodeInfo root = getRootInActiveWindow();
-                  if (root == null) return false;
-                  AccessibilityNodeInfo n = find(root, 0);
-                  if (n == null) return false;
-                  return clickUp(n);
+                  if (root != null) {
+                      AccessibilityNodeInfo n = find(root, 0);
+                      if (n != null && clickUp(n)) return true;
+                  }
+                  return false;
               }
 
               boolean match(AccessibilityNodeInfo n) {
                   if (n.isEditable()) return false;
                   String d = n.getContentDescription() != null ? n.getContentDescription().toString().toLowerCase() : "";
                   String id = n.getViewIdResourceName() != null ? n.getViewIdResourceName().toLowerCase() : "";
-                  String cls = n.getClassName() != null ? n.getClassName().toString() : "";
-                  String tx = "";
-                  if (cls.contains("Button") && n.getText() != null) tx = n.getText().toString().toLowerCase();
+                  String tx = n.getText() != null ? n.getText().toString().toLowerCase().trim() : "";
+                  if (tx.length() > 12) tx = "";
                   String all = d + "|" + id + "|" + tx;
                   return all.contains("send") || all.contains("إرسال") || all.contains("ارسال");
               }
 
               AccessibilityNodeInfo find(AccessibilityNodeInfo n, int depth) {
-                  if (n == null || depth > 30) return null;
-                  if (n.isEnabled() && match(n)) return n;
+                  if (n == null || depth > 40) return null;
+                  if (n.isEnabled() && n.isVisibleToUser() && match(n)) return n;
                   for (int i = 0; i < n.getChildCount(); i++) {
                       AccessibilityNodeInfo r = find(n.getChild(i), depth + 1);
                       if (r != null) return r;
@@ -416,28 +433,45 @@ jobs:
               TextView info;
               SharedPreferences sp;
 
-              final Runnable sendTask = new Runnable() {
-                  public void run() {
-                      sendMessage();
-                  }
-              };
-
+              // Types one line, then tries to press Send (up to 4 tries), then waits for the speed delay.
               final Runnable runner = new Runnable() {
                   public void run() {
                       if (!auto) return;
                       InputConnection ic = getCurrentInputConnection();
                       if (ic == null || idx >= lines.size()) {
                           stopAuto();
-                          if (info != null) info.setText("انتهى ✔");
+                          if (info != null) info.setText(ic == null ? "الكيبورد مو مفتوح" : "انتهى ✔");
                           return;
                       }
                       ic.commitText(lines.get(idx), 1);
                       idx++;
                       updateInfo();
-                      h.postDelayed(sendTask, 300);
-                      h.postDelayed(this, delay + 300);
+                      h.postDelayed(new SendTry(0), 350);
                   }
               };
+
+              class SendTry implements Runnable {
+                  int attempt;
+                  SendTry(int a) { attempt = a; }
+                  public void run() {
+                      if (!auto) return;
+                      if (AjamAccess.send()) {
+                          h.postDelayed(runner, delay);
+                          return;
+                      }
+                      if (attempt < 4) {
+                          h.postDelayed(new SendTry(attempt + 1), 350);
+                          return;
+                      }
+                      // Could not find a Send button: only use the keyboard's own Send/Go action, never a new line.
+                      if (sendEditorAction()) {
+                          h.postDelayed(runner, delay);
+                      } else {
+                          stopAuto();
+                          if (info != null) info.setText("ما لقيت زر الإرسال");
+                      }
+                  }
+              }
 
               final Runnable delRunner = new Runnable() {
                   public void run() {
@@ -520,28 +554,28 @@ jobs:
               void stopAuto() {
                   auto = false;
                   h.removeCallbacks(runner);
-                  h.removeCallbacks(sendTask);
                   styleAuto();
               }
 
-              // Try: click the app's Send button (accessibility), then editor action, then Enter.
-              void sendMessage() {
-                  if (AjamAccess.send()) return;
-                  sendEnter();
-              }
-
-              void sendEnter() {
+              boolean sendEditorAction() {
                   InputConnection ic = getCurrentInputConnection();
-                  if (ic == null) return;
+                  if (ic == null) return false;
                   int opts = ei != null ? ei.imeOptions : 0;
                   int a = opts & EditorInfo.IME_MASK_ACTION;
                   boolean noAct = (opts & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0;
                   if (!noAct && (a == EditorInfo.IME_ACTION_SEND || a == EditorInfo.IME_ACTION_GO
-                          || a == EditorInfo.IME_ACTION_SEARCH || a == EditorInfo.IME_ACTION_DONE)) {
+                          || a == EditorInfo.IME_ACTION_SEARCH)) {
                       ic.performEditorAction(a);
-                  } else {
-                      sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+                      return true;
                   }
+                  return false;
+              }
+
+              // Manual Enter key: Send button first, then editor action, then a new line.
+              void sendMessage() {
+                  if (AjamAccess.send()) return;
+                  if (sendEditorAction()) return;
+                  sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
               }
 
               void commit(String s) {
