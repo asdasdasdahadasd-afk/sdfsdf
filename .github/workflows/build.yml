@@ -1,4 +1,4 @@
-name: Build Keyboard APK
+name: Build PC AutoType EXE
 on:
   push:
   workflow_dispatch:
@@ -8,763 +8,484 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-python@v5
         with:
-          distribution: temurin
-          java-version: '17'
+          python-version: '3.11'
 
-      - uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: '8.5'
+      - name: Install tools
+        shell: bash
+        run: python -m pip install --upgrade pip pynput pyinstaller
 
-      - name: Accept licenses
-        run: yes | sdkmanager --licenses > /dev/null || true
-
-      - name: Create project files
+      - name: Create app
+        shell: bash
         run: |
-          mkdir -p app/src/main/java/com/ajam/keyboard app/src/main/res/xml app/src/main/res/drawable app/src/main/res/values
+          cat > autotype.py <<'EOF'
+          # Ajam AutoType PC - types your saved lines into the focused window (Discord, browser, any app)
+          import os
+          import json
+          import random
+          import threading
+          import queue
+          import webbrowser
+          import ctypes
+          import tkinter as tk
 
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
+          from pynput.keyboard import Controller, Key, GlobalHotKeys
+
+          APP_NAME = "Ajam AutoType PC"
+          CREDIT_NAME = "Dr.ahmad"
+          CREDIT_TEXT = "discord.gg/ll4"
+          CREDIT_URL = "https://discord.gg/ll4"
+          FONT = ("Segoe UI", 10)
+
+          THEMES = {
+              "أخضر نيون": "#39ff14",
+              "أزرق كهربائي": "#1e90ff",
+              "بنفسجي ملكي": "#9b5cff",
+              "أحمر": "#ff3b3b",
+              "وردي": "#ff4fa3",
           }
-          dependencyResolutionManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-              }
+          DARK = {"bg": "#0f172a", "panel": "#1e293b", "fg": "#f8fafc", "muted": "#94a3b8"}
+          LIGHT = {"bg": "#f1f5f9", "panel": "#ffffff", "fg": "#0f172a", "muted": "#475569"}
+          STOP_RED = "#ef4444"
+
+          DEFAULTS = {
+              "text": "مرحبا\nكيف الحال\nHello",
+              "char_ms": 30,
+              "msg_ms": 2000,
+              "random": True,
+              "per_msg": 1,
+              "count": 10,
+              "countdown": 5,
+              "guard": True,
+              "dark": True,
+              "theme": "أخضر نيون",
           }
-          rootProject.name = "AjamKeyboard"
-          include ':app'
+
+
+          def cfg_file():
+              base = os.environ.get("APPDATA") or os.path.expanduser("~")
+              folder = os.path.join(base, "AjamAutoType")
+              try:
+                  os.makedirs(folder, exist_ok=True)
+              except Exception:
+                  pass
+              return os.path.join(folder, "settings.json")
+
+
+          def load_cfg():
+              cfg = dict(DEFAULTS)
+              try:
+                  with open(cfg_file(), "r", encoding="utf-8") as f:
+                      cfg.update(json.load(f))
+              except Exception:
+                  pass
+              return cfg
+
+
+          def save_cfg(cfg):
+              try:
+                  with open(cfg_file(), "w", encoding="utf-8") as f:
+                      json.dump(cfg, f, ensure_ascii=False, indent=2)
+              except Exception:
+                  pass
+
+
+          def fg_window():
+              try:
+                  return ctypes.windll.user32.GetForegroundWindow()
+              except Exception:
+                  return 0
+
+
+          class Picker:
+              """Sequential or random (every line is used once before any repeats)."""
+
+              def __init__(self, lines, rnd):
+                  self.lines = lines
+                  self.rnd = rnd
+                  self.bag = []
+                  self.last = None
+                  self.i = 0
+
+              def one(self):
+                  if not self.rnd:
+                      s = self.lines[self.i % len(self.lines)]
+                      self.i += 1
+                      return s
+                  if not self.bag:
+                      self.bag = list(range(len(self.lines)))
+                      random.shuffle(self.bag)
+                      if len(self.bag) > 1 and self.last is not None and self.bag[-1] == self.last:
+                          self.bag[0], self.bag[-1] = self.bag[-1], self.bag[0]
+                  k = self.bag.pop()
+                  self.last = k
+                  return self.lines[k]
+
+              def message(self, n):
+                  return " ".join(self.one() for _ in range(max(1, n)))
+
+
+          class Worker(threading.Thread):
+              def __init__(self, cfg, lines, q, stop, own):
+                  threading.Thread.__init__(self)
+                  self.daemon = True
+                  self.cfg = cfg
+                  self.lines = lines
+                  self.q = q
+                  self.stop = stop
+                  self.own = own
+
+              def say(self, text):
+                  self.q.put(("status", text))
+
+              def type_text(self, kb, text, hwnd):
+                  guard = self.cfg["guard"]
+                  delay = self.cfg["char_ms"] / 1000.0
+                  if delay <= 0:
+                      if guard and hwnd and fg_window() != hwnd:
+                          return "window"
+                      kb.type(text)
+                      return None
+                  for ch in text:
+                      if self.stop.is_set():
+                          return "stop"
+                      if guard and hwnd and fg_window() != hwnd:
+                          return "window"
+                      kb.type(ch)
+                      if self.stop.wait(delay):
+                          return "stop"
+                  return None
+
+              def run(self):
+                  reason = None
+                  sent = 0
+                  try:
+                      kb = Controller()
+                      for s in range(int(self.cfg["countdown"]), 0, -1):
+                          if self.stop.is_set():
+                              return
+                          self.say("اضغط على خانة الكتابة في ديسكورد الآن... " + str(s))
+                          if self.stop.wait(1):
+                              return
+                      hwnd = fg_window()
+                      if hwnd and hwnd in self.own:
+                          self.say("ما اخترت نافذة ديسكورد. اضغط على خانة الكتابة هناك ثم جرّب.")
+                          return
+                      picker = Picker(self.lines, self.cfg["random"])
+                      total = int(self.cfg["count"])
+                      while not self.stop.is_set():
+                          if total and sent >= total:
+                              break
+                          msg = picker.message(self.cfg["per_msg"])
+                          reason = self.type_text(kb, msg, hwnd)
+                          if reason:
+                              break
+                          if self.stop.wait(0.05):
+                              reason = "stop"
+                              break
+                          kb.press(Key.enter)
+                          kb.release(Key.enter)
+                          sent += 1
+                          self.say("أُرسلت: " + str(sent) + (" / " + str(total) if total else ""))
+                          if self.stop.wait(self.cfg["msg_ms"] / 1000.0):
+                              reason = "stop"
+                              break
+                      if reason == "window":
+                          self.say("توقف لأن النافذة تغيّرت (أُرسلت " + str(sent) + ")")
+                      elif reason == "stop" or self.stop.is_set():
+                          self.say("تم الإيقاف (أُرسلت " + str(sent) + "). قد يبقى نص ناقص في خانة الكتابة.")
+                      else:
+                          self.say("انتهى ✔ أُرسلت " + str(sent) + " رسالة")
+                  except Exception as e:
+                      self.say("خطأ: " + str(e))
+                  finally:
+                      self.q.put(("done", None))
+
+
+          class App:
+              def __init__(self):
+                  try:
+                      ctypes.windll.shcore.SetProcessDpiAwareness(1)
+                  except Exception:
+                      pass
+                  self.cfg = load_cfg()
+                  self.root = tk.Tk()
+                  self.root.title(APP_NAME)
+                  self.root.geometry("580x800")
+                  self.root.minsize(540, 740)
+                  self.q = queue.Queue()
+                  self.stop = threading.Event()
+                  self.worker = None
+                  self.running = False
+                  self.themed = []
+                  self.hotkeys = None
+                  self.build()
+                  self.apply_theme()
+                  try:
+                      self.hotkeys = GlobalHotKeys({"<f8>": lambda: self.q.put(("hotkey", None))})
+                      self.hotkeys.daemon = True
+                      self.hotkeys.start()
+                  except Exception:
+                      self.set_status("مفتاح F8 غير متاح، استخدم الزر")
+                  self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+                  self.root.after(100, self.poll)
+
+              # ---------- UI helpers ----------
+              def reg(self, widget, role):
+                  self.themed.append((widget, role))
+                  return widget
+
+              def frame(self, parent):
+                  return self.reg(tk.Frame(parent), "frame")
+
+              def label(self, parent, text, role="label", **kw):
+                  kw.setdefault("font", FONT)
+                  return self.reg(tk.Label(parent, text=text, anchor="e", **kw), role)
+
+              def spin(self, parent, text, key, lo, hi):
+                  f = self.frame(parent)
+                  sp = self.reg(tk.Spinbox(f, from_=lo, to=hi, width=7, justify="center", font=FONT), "entry")
+                  sp.delete(0, "end")
+                  sp.insert(0, str(self.cfg[key]))
+                  sp.pack(side="left")
+                  self.label(f, text).pack(side="right")
+                  f.pack(fill="x", padx=16, pady=3)
+                  return sp
+
+              def scale(self, parent, text, key, lo, hi, res):
+                  self.label(parent, text).pack(fill="x", padx=16, pady=(8, 0))
+                  s = self.reg(tk.Scale(parent, from_=lo, to=hi, resolution=res, orient="horizontal", showvalue=True), "scale")
+                  s.set(self.cfg[key])
+                  s.pack(fill="x", padx=16)
+                  return s
+
+              def check(self, parent, text, var, command=None):
+                  c = self.reg(tk.Checkbutton(parent, text=text, variable=var, anchor="e", font=FONT, command=command), "check")
+                  c.pack(fill="x", padx=16, pady=2)
+                  return c
+
+              def build(self):
+                  r = self.root
+                  self.label(r, "⌨ " + APP_NAME, font=("Segoe UI", 20, "bold")).pack(fill="x", padx=16, pady=(14, 0))
+                  self.label(r, "يكتب العبارات داخل أي نافذة (ديسكورد وغيره) ويرسلها رسالة رسالة", "muted").pack(fill="x", padx=16)
+
+                  self.label(r, "النصوص — كل عبارة في سطر مستقل").pack(fill="x", padx=16, pady=(12, 2))
+                  self.txt = self.reg(tk.Text(r, height=9, font=("Segoe UI", 11), undo=True, relief="flat", wrap="word"), "entry")
+                  self.txt.tag_configure("r", justify="right")
+                  self.txt.insert("1.0", self.cfg["text"])
+                  self.txt.tag_add("r", "1.0", "end")
+                  self.txt.bind("<KeyRelease>", lambda e: self.txt.tag_add("r", "1.0", "end"))
+                  self.txt.pack(fill="x", padx=16)
+
+                  self.sc_char = self.scale(r, "الفاصل بين الحروف (ملي ثانية) — 0 = كتابة فورية", "char_ms", 0, 300, 5)
+                  self.sc_msg = self.scale(r, "الفاصل بين الرسائل (ملي ثانية)", "msg_ms", 300, 15000, 100)
+
+                  self.var_random = tk.BooleanVar(value=bool(self.cfg["random"]))
+                  self.var_guard = tk.BooleanVar(value=bool(self.cfg["guard"]))
+                  self.var_dark = tk.BooleanVar(value=bool(self.cfg["dark"]))
+                  self.var_theme = tk.StringVar(value=self.cfg["theme"] if self.cfg["theme"] in THEMES else "أخضر نيون")
+
+                  self.check(r, "اختيار عشوائي للعبارات مع تقليل التكرار", self.var_random)
+                  self.check(r, "إيقاف تلقائي إذا تغيّرت النافذة (حماية)", self.var_guard)
+                  self.check(r, "الوضع الداكن", self.var_dark, self.apply_theme)
+
+                  self.sp_per = self.spin(r, "عدد العبارات في كل رسالة (ثم Enter)", "per_msg", 1, 20)
+                  self.sp_count = self.spin(r, "عدد الرسائل (0 = بلا نهاية)", "count", 0, 99999)
+                  self.sp_down = self.spin(r, "ثواني الانتظار قبل البدء", "countdown", 1, 30)
+
+                  f = self.frame(r)
+                  om = tk.OptionMenu(f, self.var_theme, *THEMES.keys(), command=lambda v: self.apply_theme())
+                  om.config(width=14, font=FONT)
+                  self.reg(om, "menu")
+                  om.pack(side="left")
+                  self.label(f, "لون الأزرار").pack(side="right")
+                  f.pack(fill="x", padx=16, pady=3)
+
+                  self.btn = self.reg(tk.Button(r, text="▶ تشغيل", font=("Segoe UI", 14, "bold"), relief="flat",
+                                                height=2, command=self.toggle), "start")
+                  self.btn.pack(fill="x", padx=16, pady=(12, 4))
+                  self.reg(tk.Button(r, text="💾 حفظ الإعدادات", font=FONT, relief="flat", command=self.save_now), "btn") \
+                      .pack(fill="x", padx=16, pady=2)
+
+                  self.status = self.label(r, "جاهز • F8 = تشغيل/إيقاف من أي مكان", "status", wraplength=520, justify="right")
+                  self.status.pack(fill="x", padx=16, pady=(8, 0))
+
+                  credit = self.label(r, "By " + CREDIT_NAME + "  •  " + CREDIT_TEXT, "credit", cursor="hand2")
+                  credit.bind("<Button-1>", lambda e: webbrowser.open(CREDIT_URL))
+                  credit.pack(fill="x", padx=16, pady=(10, 10))
+
+              def apply_theme(self, *_):
+                  P = DARK if self.var_dark.get() else LIGHT
+                  accent = THEMES.get(self.var_theme.get(), "#39ff14")
+                  self.accent = accent
+                  self.palette = P
+                  self.root.configure(bg=P["bg"])
+                  for w, role in self.themed:
+                      try:
+                          if role == "frame":
+                              w.configure(bg=P["bg"])
+                          elif role == "label":
+                              w.configure(bg=P["bg"], fg=P["fg"])
+                          elif role == "muted":
+                              w.configure(bg=P["bg"], fg=P["muted"])
+                          elif role == "status":
+                              w.configure(bg=P["bg"], fg=accent)
+                          elif role == "credit":
+                              w.configure(bg=P["bg"], fg=accent)
+                          elif role == "entry":
+                              w.configure(bg=P["panel"], fg=P["fg"], insertbackground=P["fg"])
+                          elif role == "check":
+                              w.configure(bg=P["bg"], fg=P["fg"], selectcolor=P["panel"],
+                                          activebackground=P["bg"], activeforeground=P["fg"])
+                          elif role == "scale":
+                              w.configure(bg=P["bg"], fg=P["fg"], troughcolor=P["panel"],
+                                          highlightthickness=0, activebackground=accent)
+                          elif role == "btn":
+                              w.configure(bg=P["panel"], fg=P["fg"], activebackground=accent)
+                          elif role == "menu":
+                              w.configure(bg=P["panel"], fg=P["fg"], activebackground=accent,
+                                          activeforeground="#000000", highlightthickness=0)
+                              w["menu"].configure(bg=P["panel"], fg=P["fg"], activebackground=accent,
+                                                  activeforeground="#000000")
+                      except Exception:
+                          pass
+                  self.paint_start()
+
+              def paint_start(self):
+                  try:
+                      if self.running:
+                          self.btn.configure(text="■ إيقاف", bg=STOP_RED, fg="#ffffff", activebackground=STOP_RED)
+                      else:
+                          self.btn.configure(text="▶ تشغيل", bg=self.accent, fg="#000000", activebackground=self.accent)
+                  except Exception:
+                      pass
+
+              def set_status(self, text):
+                  try:
+                      self.status.configure(text=text)
+                  except Exception:
+                      pass
+
+              def set_running(self, flag):
+                  self.running = flag
+                  self.paint_start()
+
+              # ---------- settings ----------
+              def num(self, widget, default, lo, hi):
+                  try:
+                      v = int(float(widget.get()))
+                  except Exception:
+                      v = default
+                  return max(lo, min(hi, v))
+
+              def collect(self):
+                  return {
+                      "text": self.txt.get("1.0", "end").rstrip("\n"),
+                      "char_ms": int(self.sc_char.get()),
+                      "msg_ms": int(self.sc_msg.get()),
+                      "random": bool(self.var_random.get()),
+                      "per_msg": self.num(self.sp_per, 1, 1, 20),
+                      "count": self.num(self.sp_count, 10, 0, 99999),
+                      "countdown": self.num(self.sp_down, 5, 1, 30),
+                      "guard": bool(self.var_guard.get()),
+                      "dark": bool(self.var_dark.get()),
+                      "theme": self.var_theme.get(),
+                  }
+
+              def save_now(self):
+                  save_cfg(self.collect())
+                  self.set_status("تم حفظ الإعدادات ✔")
+
+              def own_hwnds(self):
+                  found = set()
+                  try:
+                      found.add(int(self.root.wm_frame(), 16))
+                  except Exception:
+                      pass
+                  try:
+                      found.add(ctypes.windll.user32.GetParent(self.root.winfo_id()))
+                  except Exception:
+                      pass
+                  found.discard(0)
+                  return found
+
+              # ---------- actions ----------
+              def toggle(self, from_hotkey=False):
+                  if self.worker is not None and self.worker.is_alive():
+                      self.stop.set()
+                      self.set_status("جاري الإيقاف...")
+                      return
+                  cfg = self.collect()
+                  save_cfg(cfg)
+                  lines = [x.strip() for x in cfg["text"].split("\n") if x.strip()]
+                  if not lines:
+                      self.set_status("لا توجد عبارات — اكتب سطراً واحداً على الأقل")
+                      return
+                  if from_hotkey:
+                      cfg["countdown"] = 1
+                  self.stop = threading.Event()
+                  self.worker = Worker(cfg, lines, self.q, self.stop, self.own_hwnds())
+                  self.worker.start()
+                  self.set_running(True)
+
+              def poll(self):
+                  try:
+                      while True:
+                          kind, val = self.q.get_nowait()
+                          if kind == "status":
+                              self.set_status(val)
+                          elif kind == "done":
+                              self.set_running(False)
+                          elif kind == "hotkey":
+                              self.toggle(True)
+                  except queue.Empty:
+                      pass
+                  self.root.after(100, self.poll)
+
+              def on_close(self):
+                  self.stop.set()
+                  try:
+                      save_cfg(self.collect())
+                  except Exception:
+                      pass
+                  try:
+                      if self.hotkeys is not None:
+                          self.hotkeys.stop()
+                  except Exception:
+                      pass
+                  self.root.destroy()
+
+              def run(self):
+                  self.root.mainloop()
+
+
+          if __name__ == "__main__":
+              App().run()
           EOF
 
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '8.2.2' apply false
-          }
-          EOF
-
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2g
-          android.useAndroidX=false
-          EOF
-
-          cat > app/build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application'
-          }
-          android {
-              namespace 'com.ajam.keyboard'
-              compileSdk 34
-              defaultConfig {
-                  applicationId "com.ajam.keyboard"
-                  minSdk 21
-                  targetSdk 34
-                  versionCode 4
-                  versionName "4.0"
-              }
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          }
-          EOF
-
-          cat > app/src/main/res/values/strings.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <string name="access_desc">Ajam Keyboard auto-send: presses the Send button in chats.</string>
-          </resources>
-          EOF
-
-          cat > app/src/main/res/xml/accessibility.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:description="@string/access_desc"
-              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:accessibilityFlags="flagReportViewIds|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows"
-              android:canRetrieveWindowContent="true"
-              android:notificationTimeout="100" />
-          EOF
-
-          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp"
-              android:height="108dp"
-              android:viewportWidth="108"
-              android:viewportHeight="108">
-              <path android:fillColor="#2563EB" android:pathData="M0,0h108v108h-108z" />
-              <path android:fillColor="#FFFFFF" android:pathData="M24,36h60a8,8 0 0 1 8,8v22a8,8 0 0 1 -8,8h-60a8,8 0 0 1 -8,-8v-22a8,8 0 0 1 8,-8z" />
-              <path android:fillColor="#2563EB" android:pathData="M26,46h8v8h-8z M40,46h8v8h-8z M54,46h8v8h-8z M68,46h8v8h-8z M34,60h40v6h-40z" />
-          </vector>
-          EOF
-
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application
-                  android:label="Ajam Keyboard"
-                  android:icon="@drawable/ic_launcher"
-                  android:theme="@android:style/Theme.Material.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true"
-                      android:windowSoftInputMode="adjustResize">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-                  <service
-                      android:name=".AjamIME"
-                      android:label="Ajam Keyboard"
-                      android:exported="true"
-                      android:permission="android.permission.BIND_INPUT_METHOD">
-                      <intent-filter>
-                          <action android:name="android.view.InputMethod" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.view.im"
-                          android:resource="@xml/method" />
-                  </service>
-                  <service
-                      android:name=".AjamAccess"
-                      android:label="Ajam Auto Send"
-                      android:exported="true"
-                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-                      <intent-filter>
-                          <action android:name="android.accessibilityservice.AccessibilityService" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.accessibilityservice"
-                          android:resource="@xml/accessibility" />
-                  </service>
-              </application>
-          </manifest>
-          EOF
-
-          cat > app/src/main/res/xml/method.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <input-method xmlns:android="http://schemas.android.com/apk/res/android" />
-          EOF
-
-          cat > app/src/main/java/com/ajam/keyboard/AjamAccess.java <<'EOF'
-          package com.ajam.keyboard;
-
-          import android.accessibilityservice.AccessibilityService;
-          import android.view.accessibility.AccessibilityEvent;
-          import android.view.accessibility.AccessibilityNodeInfo;
-          import android.view.accessibility.AccessibilityWindowInfo;
-
-          import java.util.List;
-
-          public class AjamAccess extends AccessibilityService {
-              public static AjamAccess inst;
-
-              @Override
-              protected void onServiceConnected() {
-                  super.onServiceConnected();
-                  inst = this;
-              }
-
-              @Override
-              public boolean onUnbind(android.content.Intent intent) {
-                  inst = null;
-                  return super.onUnbind(intent);
-              }
-
-              @Override
-              public void onDestroy() {
-                  inst = null;
-                  super.onDestroy();
-              }
-
-              @Override
-              public void onAccessibilityEvent(AccessibilityEvent event) { }
-
-              @Override
-              public void onInterrupt() { }
-
-              public static boolean send() {
-                  if (inst == null) return false;
-                  try {
-                      return inst.doSend();
-                  } catch (Exception e) {
-                      return false;
-                  }
-              }
-
-              boolean doSend() {
-                  List<AccessibilityWindowInfo> ws = getWindows();
-                  if (ws != null) {
-                      for (AccessibilityWindowInfo w : ws) {
-                          if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
-                          AccessibilityNodeInfo r = w.getRoot();
-                          if (r == null) continue;
-                          AccessibilityNodeInfo n = find(r, 0);
-                          if (n != null && clickUp(n)) return true;
-                      }
-                  }
-                  AccessibilityNodeInfo root = getRootInActiveWindow();
-                  if (root != null) {
-                      AccessibilityNodeInfo n = find(root, 0);
-                      if (n != null && clickUp(n)) return true;
-                  }
-                  return false;
-              }
-
-              boolean match(AccessibilityNodeInfo n) {
-                  if (n.isEditable()) return false;
-                  String d = n.getContentDescription() != null ? n.getContentDescription().toString().toLowerCase() : "";
-                  String id = n.getViewIdResourceName() != null ? n.getViewIdResourceName().toLowerCase() : "";
-                  String tx = n.getText() != null ? n.getText().toString().toLowerCase().trim() : "";
-                  if (tx.length() > 12) tx = "";
-                  String all = d + "|" + id + "|" + tx;
-                  return all.contains("send") || all.contains("إرسال") || all.contains("ارسال");
-              }
-
-              AccessibilityNodeInfo find(AccessibilityNodeInfo n, int depth) {
-                  if (n == null || depth > 40) return null;
-                  if (n.isEnabled() && n.isVisibleToUser() && match(n)) return n;
-                  for (int i = 0; i < n.getChildCount(); i++) {
-                      AccessibilityNodeInfo r = find(n.getChild(i), depth + 1);
-                      if (r != null) return r;
-                  }
-                  return null;
-              }
-
-              boolean clickUp(AccessibilityNodeInfo n) {
-                  AccessibilityNodeInfo c = n;
-                  for (int i = 0; i < 5 && c != null; i++) {
-                      if (c.isClickable()) {
-                          return c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                      }
-                      c = c.getParent();
-                  }
-                  return false;
-              }
-          }
-          EOF
-
-          cat > app/src/main/java/com/ajam/keyboard/MainActivity.java <<'EOF'
-          package com.ajam.keyboard;
-
-          import android.app.Activity;
-          import android.content.Intent;
-          import android.content.SharedPreferences;
-          import android.graphics.drawable.GradientDrawable;
-          import android.os.Bundle;
-          import android.provider.Settings;
-          import android.text.InputType;
-          import android.view.Gravity;
-          import android.view.View;
-          import android.view.ViewGroup;
-          import android.view.inputmethod.InputMethodManager;
-          import android.widget.Button;
-          import android.widget.EditText;
-          import android.widget.LinearLayout;
-          import android.widget.ScrollView;
-          import android.widget.TextView;
-          import android.widget.Toast;
-
-          public class MainActivity extends Activity {
-              int dp(int v) {
-                  return (int) (v * getResources().getDisplayMetrics().density);
-              }
-
-              GradientDrawable rect(int color, int radius) {
-                  GradientDrawable g = new GradientDrawable();
-                  g.setColor(color);
-                  g.setCornerRadius(radius);
-                  return g;
-              }
-
-              Button mk(String text, int color, View.OnClickListener l) {
-                  Button b = new Button(this);
-                  b.setText(text);
-                  b.setAllCaps(false);
-                  b.setTextColor(0xFFFFFFFF);
-                  b.setTextSize(16);
-                  b.setBackground(rect(color, dp(14)));
-                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                          ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-                  p.topMargin = dp(10);
-                  b.setLayoutParams(p);
-                  b.setOnClickListener(l);
-                  return b;
-              }
-
-              TextView label(String text, int size, int color) {
-                  TextView t = new TextView(this);
-                  t.setText(text);
-                  t.setTextSize(size);
-                  t.setTextColor(color);
-                  t.setPadding(0, dp(12), 0, dp(4));
-                  return t;
-              }
-
-              EditText field(String hint) {
-                  EditText e = new EditText(this);
-                  e.setHint(hint);
-                  e.setHintTextColor(0xFF64748B);
-                  e.setTextColor(0xFFF8FAFC);
-                  e.setBackground(rect(0xFF1E293B, dp(12)));
-                  e.setPadding(dp(14), dp(12), dp(14), dp(12));
-                  e.setGravity(Gravity.TOP | Gravity.START);
-                  return e;
-              }
-
-              @Override
-              protected void onCreate(Bundle b) {
-                  super.onCreate(b);
-                  getWindow().setStatusBarColor(0xFF0F172A);
-                  getWindow().setNavigationBarColor(0xFF0F172A);
-                  final SharedPreferences sp = getSharedPreferences("p", 0);
-
-                  ScrollView sv = new ScrollView(this);
-                  sv.setBackgroundColor(0xFF0F172A);
-                  LinearLayout l = new LinearLayout(this);
-                  l.setOrientation(LinearLayout.VERTICAL);
-                  l.setPadding(dp(18), dp(28), dp(18), dp(28));
-                  l.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-                  sv.addView(l);
-
-                  l.addView(label("⌨ Ajam Keyboard", 26, 0xFFFFFFFF));
-                  l.addView(label("كيبورد عربي / English مع إرسال تلقائي للأسطر", 14, 0xFF94A3B8));
-
-                  l.addView(label("النص (كل سطر = رسالة)", 15, 0xFFE2E8F0));
-                  final EditText et = field("الصق الأسطر هنا");
-                  et.setMinLines(8);
-                  et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-                  et.setText(sp.getString("text", ""));
-                  l.addView(et);
-
-                  l.addView(label("السرعة (ملي ثانية بين كل رسالة)", 15, 0xFFE2E8F0));
-                  final EditText sd = field("1000");
-                  sd.setInputType(InputType.TYPE_CLASS_NUMBER);
-                  sd.setText(String.valueOf(sp.getInt("delay", 1000)));
-                  l.addView(sd);
-
-                  l.addView(mk("💾 حفظ", 0xFF16A34A, new View.OnClickListener() {
-                      public void onClick(View v) {
-                          int d = 1000;
-                          try { d = Integer.parseInt(sd.getText().toString().trim()); } catch (Exception e) {}
-                          if (d < 50) d = 50;
-                          sp.edit().putString("text", et.getText().toString()).putInt("delay", d).apply();
-                          Toast.makeText(MainActivity.this, "تم الحفظ", Toast.LENGTH_SHORT).show();
-                      }
-                  }));
-
-                  l.addView(label("التفعيل (مرة وحدة)", 15, 0xFFE2E8F0));
-                  l.addView(mk("1) تفعيل الكيبورد", 0xFF2563EB, new View.OnClickListener() {
-                      public void onClick(View v) {
-                          startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
-                      }
-                  }));
-                  l.addView(mk("2) اختيار الكيبورد", 0xFF7C3AED, new View.OnClickListener() {
-                      public void onClick(View v) {
-                          ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
-                      }
-                  }));
-                  l.addView(mk("3) تفعيل خدمة الإرسال", 0xFFEA580C, new View.OnClickListener() {
-                      public void onClick(View v) {
-                          startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                      }
-                  }));
-
-                  l.addView(label("جرّب الكيبورد هنا", 15, 0xFFE2E8F0));
-                  EditText test = field("اضغط هنا للتجربة");
-                  test.setMinLines(2);
-                  l.addView(test);
-
-                  setContentView(sv);
-              }
-          }
-          EOF
-
-          cat > app/src/main/java/com/ajam/keyboard/AjamIME.java <<'EOF'
-          package com.ajam.keyboard;
-
-          import android.content.SharedPreferences;
-          import android.graphics.drawable.GradientDrawable;
-          import android.graphics.drawable.StateListDrawable;
-          import android.inputmethodservice.InputMethodService;
-          import android.os.Handler;
-          import android.os.Looper;
-          import android.view.Gravity;
-          import android.view.HapticFeedbackConstants;
-          import android.view.KeyEvent;
-          import android.view.MotionEvent;
-          import android.view.View;
-          import android.view.inputmethod.EditorInfo;
-          import android.view.inputmethod.InputConnection;
-          import android.widget.Button;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
-
-          import java.util.ArrayList;
-          import java.util.List;
-
-          public class AjamIME extends InputMethodService {
-              static final int BG = 0xFF11141B, KEY = 0xFF2A2F3B, KEY_DOWN = 0xFF4B5568, SPECIAL = 0xFF3B4252,
-                      GREEN = 0xFF16A34A, RED = 0xFFDC2626, BLUE = 0xFF2563EB, WHITE = 0xFFF8FAFC, MUTED = 0xFF94A3B8;
-
-              static final String[] AR = {"ضصثقفغعهخحج", "شسيبلاتنمكط", "ئءؤرىةوزظذد"};
-              static final String[] EN = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
-              static final String[] SY = {"@#$%&-+()/", "*\"':;!?~_=", "<>[]{}\\|^`"};
-
-              int mode = 0; // 0 = Arabic, 1 = English, 2 = Symbols
-              int lastLang = 0;
-              boolean shift = false, auto = false;
-              int delay = 1000, idx = 0;
-              List<String> lines = new ArrayList<String>();
-              Handler h = new Handler(Looper.getMainLooper());
-              EditorInfo ei;
-              LinearLayout root;
-              Button autoBtn;
-              TextView info;
-              SharedPreferences sp;
-
-              // Types one line, then tries to press Send (up to 4 tries), then waits for the speed delay.
-              final Runnable runner = new Runnable() {
-                  public void run() {
-                      if (!auto) return;
-                      InputConnection ic = getCurrentInputConnection();
-                      if (ic == null || idx >= lines.size()) {
-                          stopAuto();
-                          if (info != null) info.setText(ic == null ? "الكيبورد مو مفتوح" : "انتهى ✔");
-                          return;
-                      }
-                      ic.commitText(lines.get(idx), 1);
-                      idx++;
-                      updateInfo();
-                      h.postDelayed(new SendTry(0), 350);
-                  }
-              };
-
-              class SendTry implements Runnable {
-                  int attempt;
-                  SendTry(int a) { attempt = a; }
-                  public void run() {
-                      if (!auto) return;
-                      if (AjamAccess.send()) {
-                          h.postDelayed(runner, delay);
-                          return;
-                      }
-                      if (attempt < 4) {
-                          h.postDelayed(new SendTry(attempt + 1), 350);
-                          return;
-                      }
-                      // Could not find a Send button: only use the keyboard's own Send/Go action, never a new line.
-                      if (sendEditorAction()) {
-                          h.postDelayed(runner, delay);
-                      } else {
-                          stopAuto();
-                          if (info != null) info.setText("ما لقيت زر الإرسال");
-                      }
-                  }
-              }
-
-              final Runnable delRunner = new Runnable() {
-                  public void run() {
-                      sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
-                      h.postDelayed(this, 60);
-                  }
-              };
-
-              int dp(int v) {
-                  return (int) (v * getResources().getDisplayMetrics().density);
-              }
-
-              GradientDrawable shape(int color) {
-                  GradientDrawable g = new GradientDrawable();
-                  g.setColor(color);
-                  g.setCornerRadius(dp(9));
-                  return g;
-              }
-
-              StateListDrawable keyBg(int color) {
-                  StateListDrawable s = new StateListDrawable();
-                  s.addState(new int[]{android.R.attr.state_pressed}, shape(KEY_DOWN));
-                  s.addState(new int[]{}, shape(color));
-                  return s;
-              }
-
-              @Override
-              public View onCreateInputView() {
-                  sp = getSharedPreferences("p", 0);
-                  root = new LinearLayout(this);
-                  root.setOrientation(LinearLayout.VERTICAL);
-                  root.setBackgroundColor(BG);
-                  root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-                  root.setPadding(dp(3), dp(6), dp(3), dp(8));
-                  load();
-                  render();
-                  return root;
-              }
-
-              @Override
-              public void onStartInputView(EditorInfo info2, boolean restarting) {
-                  super.onStartInputView(info2, restarting);
-                  ei = info2;
-                  if (!auto) load();
-                  updateInfo();
-              }
-
-              void load() {
-                  if (sp == null) sp = getSharedPreferences("p", 0);
-                  delay = sp.getInt("delay", 1000);
-                  lines.clear();
-                  String t = sp.getString("text", "");
-                  for (String s : t.split("\n")) {
-                      if (s.trim().length() > 0) lines.add(s.trim());
-                  }
-              }
-
-              void updateInfo() {
-                  if (info != null) info.setText(idx + "/" + lines.size() + "  •  " + delay + " ms");
-              }
-
-              void styleAuto() {
-                  if (autoBtn == null) return;
-                  autoBtn.setText(auto ? "⏹ Stop" : "▶ Auto");
-                  autoBtn.setBackground(keyBg(auto ? RED : GREEN));
-              }
-
-              void startAuto() {
-                  load();
-                  if (lines.isEmpty()) {
-                      info.setText("افتح التطبيق والصق النص");
-                      return;
-                  }
-                  idx = 0;
-                  auto = true;
-                  styleAuto();
-                  h.post(runner);
-              }
-
-              void stopAuto() {
-                  auto = false;
-                  h.removeCallbacks(runner);
-                  styleAuto();
-              }
-
-              boolean sendEditorAction() {
-                  InputConnection ic = getCurrentInputConnection();
-                  if (ic == null) return false;
-                  int opts = ei != null ? ei.imeOptions : 0;
-                  int a = opts & EditorInfo.IME_MASK_ACTION;
-                  boolean noAct = (opts & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0;
-                  if (!noAct && (a == EditorInfo.IME_ACTION_SEND || a == EditorInfo.IME_ACTION_GO
-                          || a == EditorInfo.IME_ACTION_SEARCH)) {
-                      ic.performEditorAction(a);
-                      return true;
-                  }
-                  return false;
-              }
-
-              // Manual Enter key: Send button first, then editor action, then a new line.
-              void sendMessage() {
-                  if (AjamAccess.send()) return;
-                  if (sendEditorAction()) return;
-                  sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
-              }
-
-              void commit(String s) {
-                  InputConnection ic = getCurrentInputConnection();
-                  if (ic != null) ic.commitText(s, 1);
-              }
-
-              Button btn(String label, float w, int color, final View.OnClickListener c) {
-                  Button b = new Button(this);
-                  b.setText(label);
-                  b.setAllCaps(false);
-                  b.setTextColor(WHITE);
-                  b.setTextSize(18);
-                  b.setMinWidth(0);
-                  b.setMinimumWidth(0);
-                  b.setMinHeight(0);
-                  b.setMinimumHeight(0);
-                  b.setPadding(0, 0, 0, 0);
-                  b.setStateListAnimator(null);
-                  b.setBackground(keyBg(color));
-                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), w);
-                  p.setMargins(dp(2), dp(3), dp(2), dp(3));
-                  b.setLayoutParams(p);
-                  b.setOnClickListener(new View.OnClickListener() {
-                      public void onClick(View v) {
-                          v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                          c.onClick(v);
-                      }
-                  });
-                  return b;
-              }
-
-              Button delBtn(float w) {
-                  Button b = btn("⌫", w, SPECIAL, new View.OnClickListener() {
-                      public void onClick(View v) { }
-                  });
-                  b.setOnClickListener(null);
-                  b.setOnTouchListener(new View.OnTouchListener() {
-                      public boolean onTouch(View v, MotionEvent e) {
-                          int a = e.getAction();
-                          if (a == MotionEvent.ACTION_DOWN) {
-                              v.setPressed(true);
-                              v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                              sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
-                              h.postDelayed(delRunner, 400);
-                          } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                              v.setPressed(false);
-                              h.removeCallbacks(delRunner);
-                          }
-                          return true;
-                      }
-                  });
-                  return b;
-              }
-
-              LinearLayout row() {
-                  LinearLayout r = new LinearLayout(this);
-                  r.setOrientation(LinearLayout.HORIZONTAL);
-                  r.setGravity(Gravity.CENTER);
-                  root.addView(r, new LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-                  return r;
-              }
-
-              Button charKey(final String ch) {
-                  return btn(ch, 1f, KEY, new View.OnClickListener() {
-                      public void onClick(View v) {
-                          commit(ch);
-                          if (shift) {
-                              shift = false;
-                              render();
-                          }
-                      }
-                  });
-              }
-
-              void render() {
-                  root.removeAllViews();
-
-                  LinearLayout c = row();
-                  autoBtn = btn("▶ Auto", 2.3f, GREEN, new View.OnClickListener() {
-                      public void onClick(View v) {
-                          if (auto) stopAuto(); else startAuto();
-                      }
-                  });
-                  c.addView(autoBtn);
-                  styleAuto();
-                  c.addView(btn("−", 1f, SPECIAL, new View.OnClickListener() {
-                      public void onClick(View v) {
-                          delay = Math.max(50, delay - 100);
-                          sp.edit().putInt("delay", delay).apply();
-                          updateInfo();
-                      }
-                  }));
-                  info = new TextView(this);
-                  info.setTextColor(MUTED);
-                  info.setGravity(Gravity.CENTER);
-                  info.setTextSize(13);
-                  c.addView(info, new LinearLayout.LayoutParams(0, dp(46), 2.8f));
-                  c.addView(btn("+", 1f, SPECIAL, new View.OnClickListener() {
-                      public void onClick(View v) {
-                          delay = delay + 100;
-                          sp.edit().putInt("delay", delay).apply();
-                          updateInfo();
-                      }
-                  }));
-                  c.addView(btn(mode == 0 ? "EN" : "عر", 1.2f, SPECIAL, new View.OnClickListener() {
-                      public void onClick(View v) {
-                          lastLang = (mode == 0) ? 1 : 0;
-                          mode = lastLang;
-                          shift = false;
-                          render();
-                      }
-                  }));
-                  updateInfo();
-
-                  LinearLayout n = row();
-                  String nums = "1234567890";
-                  for (int i = 0; i < nums.length(); i++) {
-                      n.addView(charKey(String.valueOf(nums.charAt(i))));
-                  }
-
-                  String[] set = mode == 0 ? AR : (mode == 1 ? EN : SY);
-                  for (int r = 0; r < 3; r++) {
-                      LinearLayout lr = row();
-                      if (r == 2 && mode == 1) {
-                          lr.addView(btn(shift ? "⬆" : "⇧", 1.4f, shift ? BLUE : SPECIAL, new View.OnClickListener() {
-                              public void onClick(View v) {
-                                  shift = !shift;
-                                  render();
-                              }
-                          }));
-                      }
-                      String letters = set[r];
-                      for (int i = 0; i < letters.length(); i++) {
-                          String ch = String.valueOf(letters.charAt(i));
-                          if (mode == 1 && shift) ch = ch.toUpperCase();
-                          lr.addView(charKey(ch));
-                      }
-                      if (r == 2) lr.addView(delBtn(1.4f));
-                  }
-
-                  LinearLayout b = row();
-                  b.addView(btn(mode == 2 ? "ABC" : "123", 1.4f, SPECIAL, new View.OnClickListener() {
-                      public void onClick(View v) {
-                          if (mode == 2) mode = lastLang; else mode = 2;
-                          shift = false;
-                          render();
-                      }
-                  }));
-                  final String comma = mode == 0 ? "،" : ",";
-                  b.addView(charKey(comma));
-                  String spaceLabel = mode == 0 ? "عربي" : (mode == 1 ? "English" : "space");
-                  b.addView(btn(spaceLabel, 4f, KEY, new View.OnClickListener() {
-                      public void onClick(View v) { commit(" "); }
-                  }));
-                  b.addView(charKey(mode == 0 ? "؟" : "."));
-                  b.addView(btn("↵", 1.5f, BLUE, new View.OnClickListener() {
-                      public void onClick(View v) { sendMessage(); }
-                  }));
-              }
-
-              @Override
-              public void onDestroy() {
-                  stopAuto();
-                  h.removeCallbacks(delRunner);
-                  super.onDestroy();
-              }
-          }
-          EOF
-
-      - name: Build APK
+      - name: Build EXE
+        shell: bash
         run: |
-          for i in 1 2 3; do
-            gradle assembleDebug --no-daemon --refresh-dependencies && exit 0
-            echo "Retry $i failed, waiting..."
-            sleep 20
-          done
-          exit 1
+          pyinstaller --onefile --windowed --name AjamAutoType \
+            --hidden-import pynput.keyboard._win32 \
+            --hidden-import pynput.mouse._win32 \
+            --hidden-import pynput._util.win32 \
+            autotype.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: keyboard-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: AjamAutoType-exe
+          path: dist/AjamAutoType.exe
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.run_number }}
-          name: Keyboard v${{ github.run_number }}
-          files: app/build/outputs/apk/debug/app-debug.apk
+          tag_name: pc-v${{ github.run_number }}
+          name: PC AutoType v${{ github.run_number }}
+          files: dist/AjamAutoType.exe
