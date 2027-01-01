@@ -1,14 +1,247 @@
-name: APK
+name: Build Salatak APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
+        with: {distribution: temurin, java-version: 17}
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.9' }
-      - run: unzip -o Ahmed.zip && gradle assembleDebug
-      - uses: actions/upload-artifact@v4
-        with: { name: Ahmed-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+        with: {gradle-version: '8.7'}
+      - name: Generate project
+        run: |
+          M=app/src/main
+          mkdir -p $M/java/com/salatak $M/assets $M/res/xml $M/res/values
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.salatak'
+            compileSdk 34
+            defaultConfig { applicationId 'com.salatak'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > $M/res/values/s.xml <<'EOF'
+          <resources><string name="acc">وضع التركيز: يعيدك لشاشة الصلاة عند فتح تطبيق اخترت تقييده</string></resources>
+          EOF
+          cat > $M/res/xml/acc.xml <<'EOF'
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+            android:accessibilityEventTypes="typeWindowStateChanged"
+            android:accessibilityFeedbackType="feedbackGeneric"
+            android:description="@string/acc"/>
+          EOF
+          cat > $M/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
+            <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+            <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+            <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
+            <application android:label="صلاتك" android:supportsRtl="true" android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+              <receiver android:name=".Alarm" android:exported="false">
+                <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+              </receiver>
+              <service android:name=".Blocker" android:exported="false" android:label="صلاتك - وضع التركيز" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+                <meta-data android:name="android.accessibilityservice" android:resource="@xml/acc"/>
+              </service>
+            </application>
+          </manifest>
+          EOF
+          cat > $M/java/com/salatak/Alarm.java <<'EOF'
+          package com.salatak;
+          import android.app.*; import android.content.*; import org.json.*;
+          public class Alarm extends BroadcastReceiver {
+            // Schedule up to 40 upcoming prayer alarms from a JSON array of {t, n}
+            static void schedule(Context c, String json) {
+              c.getSharedPreferences("s", 0).edit().putString("times", json).apply();
+              try {
+                JSONArray a = new JSONArray(json);
+                AlarmManager m = c.getSystemService(AlarmManager.class);
+                for (int i = 0; i < a.length() && i < 40; i++) {
+                  JSONObject o = a.getJSONObject(i);
+                  if (o.getLong("t") < System.currentTimeMillis()) continue;
+                  PendingIntent p = PendingIntent.getBroadcast(c, i, new Intent(c, Alarm.class).putExtra("n", o.getString("n")), 201326592);
+                  if (android.os.Build.VERSION.SDK_INT < 31 || m.canScheduleExactAlarms()) m.setExactAndAllowWhileIdle(0, o.getLong("t"), p);
+                  else m.setAndAllowWhileIdle(0, o.getLong("t"), p);
+                }
+              } catch (JSONException e) { }
+            }
+            public void onReceive(Context c, Intent i) {
+              SharedPreferences s = c.getSharedPreferences("s", 0);
+              String n = i.getStringExtra("n");
+              if (n == null) { schedule(c, s.getString("times", "[]")); return; }
+              if (!s.getString("blocked", "").isEmpty()) s.edit().putBoolean("focus", true).apply();
+              NotificationManager m = c.getSystemService(NotificationManager.class);
+              m.createNotificationChannel(new NotificationChannel("p", "الصلاة", 4));
+              m.notify(1, new Notification.Builder(c, "p").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle("حان وقت صلاة " + n).setContentText("اترك ما يشغلك وتوجه إلى صلاتك")
+                .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), 201326592)).setAutoCancel(true).build());
+            }
+          }
+          EOF
+          cat > $M/java/com/salatak/Blocker.java <<'EOF'
+          package com.salatak;
+          import android.accessibilityservice.AccessibilityService; import android.content.*; import android.view.accessibility.AccessibilityEvent;
+          public class Blocker extends AccessibilityService {
+            public void onAccessibilityEvent(AccessibilityEvent e) {
+              SharedPreferences s = getSharedPreferences("s", 0);
+              if (s.getBoolean("focus", false) && ("," + s.getString("blocked", "") + ",").contains("," + e.getPackageName() + ","))
+                startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            }
+            public void onInterrupt() { }
+          }
+          EOF
+          cat > $M/java/com/salatak/MainActivity.java <<'EOF'
+          package com.salatak;
+          import android.app.Activity; import android.content.*; import android.content.pm.ResolveInfo;
+          import android.os.Bundle; import android.webkit.*; import org.json.*;
+          public class MainActivity extends Activity {
+            WebView w;
+            public void onCreate(Bundle b) {
+              super.onCreate(b);
+              w = new WebView(this);
+              WebSettings s = w.getSettings();
+              s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setGeolocationEnabled(true); s.setMediaPlaybackRequiresUserGesture(false);
+              w.setWebChromeClient(new WebChromeClient() {
+                public void onGeolocationPermissionsShowPrompt(String o, GeolocationPermissions.Callback c) { c.invoke(o, true, false); }
+              });
+              w.addJavascriptInterface(this, "A");
+              setContentView(w);
+              requestPermissions(new String[]{"android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION", "android.permission.POST_NOTIFICATIONS"}, 1);
+              w.loadUrl("file:///android_asset/index.html");
+            }
+            public void onRequestPermissionsResult(int r, String[] p, int[] g) { w.reload(); }
+            public void onResume() { super.onResume(); w.evaluateJavascript("window.check&&check()", null); }
+            SharedPreferences p() { return getSharedPreferences("s", 0); }
+            @JavascriptInterface public void schedule(String j) { Alarm.schedule(this, j); }
+            @JavascriptInterface public boolean focus() { return p().getBoolean("focus", false); }
+            @JavascriptInterface public void done() { p().edit().putBoolean("focus", false).apply(); }
+            @JavascriptInterface public String blocked() { return p().getString("blocked", ""); }
+            @JavascriptInterface public void block(String v) { p().edit().putString("blocked", v).apply(); if (v.isEmpty()) done(); }
+            @JavascriptInterface public void access() { startActivity(new Intent("android.settings.ACCESSIBILITY_SETTINGS")); }
+            @JavascriptInterface public String apps() {
+              JSONArray a = new JSONArray();
+              for (ResolveInfo r : getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+                if (r.activityInfo.packageName.equals(getPackageName())) continue;
+                try { a.put(new JSONObject().put("p", r.activityInfo.packageName).put("n", r.loadLabel(getPackageManager()).toString())); } catch (JSONException e) { }
+              }
+              return a.toString();
+            }
+          }
+          EOF
+          cat > $M/assets/index.html <<'EOF'
+          <!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <style>
+          :root{--bg:#0b2e25;--card:#123d31;--ink:#f6f1e1;--gold:#c9a75d}
+          .day{--bg:#f6f1e1;--card:#fffaf0;--ink:#0b2e25;--gold:#8a6d25}
+          body{margin:0;padding:16px 16px 80px;background:var(--bg);color:var(--ink);font:17px/1.9 sans-serif}
+          h1,h2{color:var(--gold);font-family:serif;text-align:center}
+          button,select,input{font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--gold);border-radius:12px;padding:8px 14px;margin:3px}
+          .row{display:flex;justify-content:space-between;padding:10px;border-bottom:1px solid #c9a75d55}
+          .hero{text-align:center;padding:24px;border:2px solid var(--gold);border-radius:160px 160px 16px 16px;background:var(--card)}
+          .big{font-size:40px;color:var(--gold)}
+          nav{position:fixed;bottom:0;right:0;left:0;display:flex;background:var(--card)}nav button{flex:1;border:0}
+          .aya{font:var(--fs,28px)/2.3 serif;padding:8px;border-bottom:1px solid #c9a75d33}
+          #focus{display:none;position:fixed;inset:0;background:var(--bg);z-index:9;padding:30% 24px;text-align:center}
+          </style>
+          <div id="page"></div>
+          <div id="focus"><h1>حان وقت الصلاة</h1><p class="big">اترك ما يشغلك وتوجه إلى صلاتك</p><button onclick="if(confirm('هل أديت صلاتك؟')){A.done();check()}">أتممت صلاتي</button></div>
+          <nav><button onclick="home()">الرئيسية</button><button onclick="quran()">القرآن</button><button onclick="zikr()">الأذكار</button><button onclick="more()">المزيد</button></nav>
+          <audio id="au"></audio>
+          <script>
+          const $=i=>document.getElementById(i), get=(k,d)=>JSON.parse(localStorage[k]||JSON.stringify(d)), set=(k,v)=>{try{localStorage[k]=JSON.stringify(v)}catch(e){}};
+          const N={Fajr:'الفجر',Dhuhr:'الظهر',Asr:'العصر',Maghrib:'المغرب',Isha:'العشاء'};
+          let times=get('times',[]), pos=get('pos',null), ayat=[], cur=0, rep=0;
+          if(get('day',false))document.body.className='day';
+          function check(){$('focus').style.display=A.focus()?'block':'none'}
+          async function api(u){const r=await fetch(u);if(!r.ok)throw 0;return (await r.json()).data}
+          async function load(){
+            if(!pos)return;
+            try{
+              let all=[],d=new Date();
+              for(let i=0;i<2;i++){const m=new Date(d.getFullYear(),d.getMonth()+i,1);
+                all.push(...await api(`https://api.aladhan.com/v1/calendar?latitude=${pos[0]}&longitude=${pos[1]}&month=${m.getMonth()+1}&year=${m.getFullYear()}&iso8601=true`))}
+              times=all.flatMap(x=>Object.keys(N).map(k=>({n:N[k],t:Date.parse(x.timings[k].split(' ')[0])}))).filter(x=>x.t>Date.now()-864e5);
+              set('times',times);A.schedule(JSON.stringify(times.filter(x=>x.t>Date.now()).slice(0,40)));
+              if($('next'))home();
+            }catch(e){}
+          }
+          function locate(){navigator.geolocation.getCurrentPosition(p=>{pos=[p.coords.latitude,p.coords.longitude];set('pos',pos);load()},()=>alert('تعذر تحديد الموقع. فعّل GPS واسمح للتطبيق ثم حاول مجددًا'))}
+          const clock=t=>new Date(t).toLocaleTimeString('ar',{hour:'numeric',minute:'2-digit'});
+          function home(){
+            const day=times.filter(x=>new Date(x.t).toDateString()==new Date().toDateString());
+            $('page').innerHTML=`<h1>السلام عليكم</h1><div class="hero" id="next"></div>`+day.map(x=>`<div class="row"><span>${x.n}</span><b>${clock(x.t)}</b></div>`).join('')+
+            `<button onclick="locate()">تحديث الموقع</button><button onclick="quran()">افتح القرآن</button>`;tick()}
+          function tick(){if(!$('next'))return;const x=times.find(x=>x.t>Date.now());
+            if(!x){$('next').textContent='اضغط «تحديث الموقع» مع تشغيل الإنترنت';return}
+            const s=Math.floor((x.t-Date.now())/1000);
+            $('next').innerHTML=`صلاة ${x.n} بعد<div class="big">${[s/3600,s/60%60,s%60].map(v=>String(Math.floor(v)).padStart(2,'0')).join(':')}</div>`}
+          setInterval(tick,1000);
+          async function quran(){
+            $('page').innerHTML='<h2>القرآن الكريم</h2>جارٍ التحميل…';
+            try{const l=get('list',null)||await api('https://api.alquran.cloud/v1/surah');set('list',l);
+              const last=get('last',null);
+              $('page').innerHTML='<h2>القرآن الكريم</h2>'+(last?`<button onclick="surah(${last[0]},${last[1]})">متابعة من موضع التوقف</button>`:'')+
+              `<button onclick="favs()">المفضلة</button><br><input placeholder="ابحث عن سورة" oninput="for(const r of document.querySelectorAll('.s'))r.hidden=!r.dataset.n.includes(this.value)">`+
+              l.map(s=>`<div class="row s" data-n="${s.name.normalize('NFD').replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g,'').replace(/ٱ/g,'ا')}" onclick="surah(${s.number},0)"><span>${s.number}. ${s.name}</span><span>${s.numberOfAyahs} آية</span></div>`).join('');
+            }catch(e){$('page').innerHTML='تعذر التحميل. تحقق من الإنترنت'}
+          }
+          async function surah(n,at){
+            $('page').innerHTML='جارٍ التحميل…';
+            const rd=get('reciter','ar.alafasy');
+            try{let d=get('q'+n+rd,null);
+              if(!d){d=await api(`https://api.alquran.cloud/v1/surah/${n}/editions/quran-uthmani,ar.muyassar,en.sahih,${rd}`);set('q'+n+rd,d)}
+              ayat=d[0].ayahs.map((a,i)=>({s:n,i,k:n+':'+a.numberInSurah,t:a.text,f:d[1].ayahs[i].text,e:d[2].ayahs[i].text,u:d[3].ayahs[i].audio}));
+              $('page').innerHTML=`<h2>${d[0].name}</h2><select onchange="set('reciter',this.value);surah(${n},0)">`+
+              [['ar.alafasy','العفاسي'],['ar.husary','الحصري'],['ar.minshawi','المنشاوي'],['ar.abdurrahmaansudais','السديس']].map(r=>`<option value="${r[0]}" ${r[0]==rd?'selected':''}>${r[1]}</option>`).join('')+
+              `</select><button onclick="rep=0;play(0)">تشغيل السورة</button><button onclick="au.pause()">إيقاف</button><button onclick="size(2)">أ+</button><button onclick="size(-2)">أ−</button>
+              <select onchange="au.defaultPlaybackRate=au.playbackRate=+this.value"><option value="1">السرعة 1×</option><option value="0.75">0.75×</option><option value="1.25">1.25×</option></select>`+
+              ayat.map((a,i)=>`<div class="aya" id="a${i}" onclick="open_(${i})">${a.t} ﴿${a.k.split(':')[1]}﴾</div>`).join('');
+              size(0);if(at)$('a'+at).scrollIntoView();
+            }catch(e){$('page').innerHTML='تعذر التحميل. تحقق من الإنترنت'}
+          }
+          function size(x){const f=get('fs',28)+x;set('fs',f);document.body.style.setProperty('--fs',f+'px')}
+          function open_(i){const a=ayat[i];set('last',[a.s,i]);$('x')?.remove();
+            $('a'+i).insertAdjacentHTML('afterend',`<div id="x"><button onclick="rep=0;play(${i})">استماع</button><button onclick="rep=1;play(${i})">تكرار للحفظ</button><button onclick="fav(${i})">إضافة للمفضلة</button><p>${a.f}</p><p dir="ltr">${a.e}</p></div>`)}
+          function play(i){cur=i;au.src=ayat[i].u;au.play()}
+          au.onended=()=>{if(rep)au.play();else if(ayat[cur+1])play(cur+1)};
+          au.onerror=()=>alert('تعذر تشغيل التلاوة. تحقق من الإنترنت');
+          function fav(i){const f=get('fav',{});f[ayat[i].k]=ayat[i].t;set('fav',f);alert('أضيفت للمفضلة')}
+          function favs(){$('page').innerHTML='<h2>المفضلة</h2>'+(Object.entries(get('fav',{})).map(([k,t])=>`<div class="aya" onclick="surah(${k.split(':')[0]},${k.split(':')[1]-1})">${t} (${k})</div>`).join('')||'اضغط على أي آية ثم «إضافة للمفضلة»')}
+          const Z={'الصباح':[['أَصْبَحْنَا وَأَصْبَحَ الْمُلْكُ لِلَّهِ، وَالْحَمْدُ لِلَّهِ، لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ',1],['اللَّهُمَّ بِكَ أَصْبَحْنَا، وَبِكَ أَمْسَيْنَا، وَبِكَ نَحْيَا، وَبِكَ نَمُوتُ، وَإِلَيْكَ النُّشُورُ',1]],
+          'المساء':[['أَمْسَيْنَا وَأَمْسَى الْمُلْكُ لِلَّهِ، وَالْحَمْدُ لِلَّهِ، لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ',1],['اللَّهُمَّ بِكَ أَمْسَيْنَا، وَبِكَ أَصْبَحْنَا، وَبِكَ نَحْيَا، وَبِكَ نَمُوتُ، وَإِلَيْكَ الْمَصِيرُ',1]],
+          'الصباح والمساء':[['بِسْمِ اللَّهِ الَّذِي لَا يَضُرُّ مَعَ اسْمِهِ شَيْءٌ فِي الْأَرْضِ وَلَا فِي السَّمَاءِ وَهُوَ السَّمِيعُ الْعَلِيمُ',3],['سُبْحَانَ اللَّهِ وَبِحَمْدِهِ',100]],
+          'بعد الصلاة':[['أَسْتَغْفِرُ اللَّهَ',3],['اللَّهُمَّ أَنْتَ السَّلَامُ وَمِنْكَ السَّلَامُ، تَبَارَكْتَ يَا ذَا الْجَلَالِ وَالْإِكْرَامِ',1],['سُبْحَانَ اللَّهِ',33],['الْحَمْدُ لِلَّهِ',33],['اللَّهُ أَكْبَرُ',33]]};
+          function zikr(){$('page').innerHTML=Object.entries(Z).map(([k,v])=>`<h2>${k}</h2>`+v.map(z=>`<div class="aya">${z[0]}<br><button onclick="if(+this.textContent)this.textContent--">${z[1]}</button></div>`).join('')).join('')}
+          function more(){const b=A.blocked().split(',');
+            let q='حدد موقعك أولًا';
+            if(pos){const r=Math.PI/180,a=pos[0]*r,k=21.4225*r,d=(39.8262-pos[1])*r;q=Math.round((Math.atan2(Math.sin(d),Math.cos(a)*Math.tan(k)-Math.sin(a)*Math.cos(d))/r+360)%360)}
+            $('page').innerHTML=`<h2>المسبحة</h2><div class="hero"><button class="big" onclick="this.textContent=+this.textContent+1">0</button></div>
+            <h2>القبلة</h2><p>${pos?q+'° من الشمال باتجاه عقارب الساعة':q}</p>
+            <button onclick="document.body.classList.toggle('day');set('day',document.body.className=='day')">ليلي / نهاري</button>
+            <h2>وضع التركيز (اختياري)</h2><p>اختر التطبيقات المشتتة، ثم فعّل خدمة «صلاتك» من إعدادات إمكانية الوصول.</p>
+            <button onclick="A.access()">فتح إعدادات إمكانية الوصول</button><br>`+
+            JSON.parse(A.apps()).map(x=>`<label class="row">${x.n.replace(/</g,'')}<input type="checkbox" value="${x.p}" ${b.includes(x.p)?'checked':''} onchange="A.block([...document.querySelectorAll(':checked[type=checkbox]')].map(c=>c.value).join())"></label>`).join('')}
+          home();check();load();if(!pos)locate();
+          </script></html>
+          EOF
+      - run: gradle :app:assembleDebug --no-daemon
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk salatak.apk
+          gh release create "v$GITHUB_RUN_NUMBER" salatak.apk -R "$GITHUB_REPOSITORY" -t "Salatak $GITHUB_RUN_NUMBER"
